@@ -42,7 +42,7 @@ def test_run_chat_completes_plan_in_direct_mode() -> None:
     settings = Settings(tools_mode=ToolsMode.DIRECT, flight_api_use_mock=True)
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace-direct",
         conversation_id="conv-direct",
         settings=settings,
@@ -65,7 +65,7 @@ def test_run_chat_completes_plan_in_mcp_mode_with_inprocess_client() -> None:
     )
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace-mcp",
         conversation_id="conv-mcp",
         settings=settings,

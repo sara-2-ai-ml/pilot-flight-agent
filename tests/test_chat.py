@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.agent.state import get_state_store
 from app.config import Settings
+from app.core import clock
 from app.main import app, create_app
 from app.models.agent import EvaluationStatus
 from app.models.booking import BookingStatus
@@ -36,13 +37,39 @@ def _mock_app_client(tmp_path) -> tuple[TestClient, Settings]:
 
 def test_chat_returns_trace_id(tmp_path) -> None:
     client, _settings = _mock_app_client(tmp_path)
-    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2025-09-15"})
+    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2027-09-15"})
 
     assert response.status_code == 200
     body = response.json()
     assert len(body["trace_id"]) == 32
     assert len(body["conversation_id"]) == 32
     assert "Found 3 mock flights from TIA to FRA" in body["message"]
+
+
+def test_chat_returns_mock_flight_status_without_route(tmp_path) -> None:
+    client, _settings = _mock_app_client(tmp_path)
+    conversation_id = "conv-flight-status"
+
+    response = client.post(
+        "/chat",
+        json={
+            "message": "What is the status of flight LH400 on 2027-09-15?",
+            "conversation_id": conversation_id,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert "LH400" in body["message"]
+    assert "On Time" in body["message"]
+    assert body.get("pending_approval") is None
+
+    state = get_state_store().get(conversation_id)
+    assert state is not None
+    assert state.plan.status == PlanStatus.COMPLETED
+    assert [step.action for step in state.plan.steps] == ["get_flight_status"]
+    assert state.flight_search.last_status is not None
+    assert state.flight_search.last_status.flight_number == "LH400"
 
 
 def test_chat_reuses_conversation_id() -> None:
@@ -65,13 +92,13 @@ def test_chat_persists_state_across_requests(tmp_path) -> None:
     first = client.post(
         "/chat",
         json={
-            "message": "Find flights TIA to FRA on 2025-09-15",
+            "message": "Find flights TIA to FRA on 2027-09-15",
             "conversation_id": conversation_id,
         },
     )
     second = client.post(
         "/chat",
-        json={"message": "Second", "conversation_id": conversation_id},
+        json={"message": "Thanks", "conversation_id": conversation_id},
     )
 
     assert first.status_code == 200
@@ -119,7 +146,7 @@ def test_chat_e2e_mock_pipeline_search_validate_hitl() -> None:
     response = client.post(
         "/chat",
         json={
-            "message": "Book flights TIA to FRA on 2025-09-15",
+            "message": "Book flights TIA to FRA on 2027-09-15",
             "conversation_id": conversation_id,
         },
     )
@@ -157,7 +184,7 @@ def test_chat_e2e_mock_full_journey_confirm_and_follow_up(tmp_path) -> None:
     chat = client.post(
         "/chat",
         json={
-            "message": "Book flights TIA to FRA on 2025-09-15 for Ana Krasniqi",
+            "message": "Book flights TIA to FRA on 2027-09-15 for Ana Krasniqi",
             "conversation_id": conversation_id,
         },
     )
@@ -205,7 +232,7 @@ def test_chat_e2e_mock_ask_user_pauses_plan() -> None:
     response = client.post(
         "/chat",
         json={
-            "message": "Find the cheapest flight TIA to FRA on 2025-09-15",
+            "message": "Find the cheapest flight TIA to FRA on 2027-09-15",
             "conversation_id": conversation_id,
         },
     )
@@ -230,7 +257,7 @@ def test_chat_e2e_mock_cancel_flow(tmp_path) -> None:
     chat = client.post(
         "/chat",
         json={
-            "message": "Book flights TIA to FRA on 2025-09-15",
+            "message": "Book flights TIA to FRA on 2027-09-15",
             "conversation_id": conversation_id,
         },
     )
@@ -258,7 +285,7 @@ def test_chat_e2e_multi_turn_preserves_completed_booking(tmp_path) -> None:
     client.post(
         "/chat",
         json={
-            "message": "Book flights TIA to FRA on 2025-09-15",
+            "message": "Book flights TIA to FRA on 2027-09-15",
             "conversation_id": conversation_id,
         },
     )
@@ -303,3 +330,31 @@ def test_chat_e2e_greeting_asks_for_route() -> None:
     assert state is not None
     assert state.pending_question is not None
     assert state.plan.steps == []
+
+
+def test_chat_response_includes_structured_flight_options_for_search_replies() -> None:
+    from datetime import timedelta
+
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app())
+    outbound = (clock.today() + timedelta(days=21)).isoformat()
+    inbound = (clock.today() + timedelta(days=28)).isoformat()
+
+    response = client.post(
+        "/chat",
+        json={"message": f"Find flights from TIA to FRA on {outbound} round-trip returning {inbound} for 2 passenger(s)."},
+    )
+
+    body = response.json()
+    assert response.status_code == 200
+    options = body["flight_options"]
+    assert options["origin"] == "TIA" and options["destination"] == "FRA"
+    assert options["passengers"] == 2
+    assert len(options["outbound"]) >= 1 and len(options["return"]) >= 1
+    assert {"id", "origin", "destination", "departure_time", "arrival_time", "carrier"} <= set(options["outbound"][0])
+
+    follow_up = client.post("/chat", json={"message": "hello", "conversation_id": body["conversation_id"]})
+    assert "flight_options" not in follow_up.json()

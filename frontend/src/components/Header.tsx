@@ -1,20 +1,23 @@
+import { PilotLogo } from "./PilotLogo";
+
 export function Header() {
   return (
     <header className="site-header">
-      <div className="brand-mark" aria-label="PILOT">
-        <span className="brand-emoji" aria-hidden="true">
-          ✈️
+      <a className="brand-lockup" href="/" aria-label="Pilot — home">
+        <span className="brand-mark" aria-hidden="true">
+          <PilotLogo />
         </span>
-      </div>
+        <span className="brand-text">
+          <span className="brand-name">Pilot</span>
+          <span className="brand-tag">AI travel companion</span>
+        </span>
+      </a>
       <nav className="site-nav" aria-label="Main">
-        <a href="#about">About</a>
-        <a href="#solutions">Solutions</a>
-        <a href="#contact">Contact</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#search">Search</a>
+        <a href="https://github.com/sara-2-ai-ml/pilot-flight-agent" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
       </nav>
-      <button type="button" className="pill-btn pill-btn--light pill-btn--sm">
-        Group Flight
-        <span className="pill-icon pill-icon--dark">+</span>
-      </button>
+      <span className="header-status"><i aria-hidden="true" /> Pilot is online</span>
     </header>
   );
 }

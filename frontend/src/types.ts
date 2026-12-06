@@ -4,7 +4,6 @@ export type BookingForm = {
   departureDate: string;
   returnDate: string;
   passengers: string;
-  email: string;
 };
 
 export type ApprovalRoute = {
@@ -34,11 +33,40 @@ export type PendingApproval = {
   flight: ApprovalFlight;
 };
 
+export type FlightOptionDto = {
+  id: string;
+  origin: string;
+  destination: string;
+  departure_time: string;
+  arrival_time: string;
+  carrier: string;
+};
+
+export type FlightOptions = {
+  origin: string | null;
+  destination: string | null;
+  date: string | null;
+  return_date: string | null;
+  trip_type: string | null;
+  passengers: number;
+  outbound: FlightOptionDto[];
+  return: FlightOptionDto[];
+};
+
+export type TripSummary = {
+  origin: string;
+  destination: string;
+  departureDate: string;
+  returnDate?: string;
+  passengers: number;
+};
+
 export type ChatResponse = {
   trace_id: string;
   conversation_id: string;
   message: string;
   pending_approval?: PendingApproval | null;
+  flight_options?: FlightOptions | null;
 };
 
 export type ApprovalResponse = {
@@ -52,6 +80,8 @@ export type ChatMessage = {
   id: string;
   role: "user" | "agent" | "system";
   text: string;
+  flights?: FlightOptions;
+  summary?: TripSummary;
 };
 
 export type AppStep = "landing" | "chat" | "seats" | "checkout" | "booked";

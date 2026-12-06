@@ -22,7 +22,7 @@ async def test_lufthansa_mcp_server_exposes_prompts() -> None:
 async def test_lufthansa_mcp_server_renders_search_route_prompt() -> None:
     result = await lufthansa_server.mcp.get_prompt(
         "search_route",
-        {"origin": "TIA", "destination": "FRA", "from_date": "2025-09-15"},
+        {"origin": "TIA", "destination": "FRA", "from_date": "2027-09-15"},
     )
 
     assert result.messages
@@ -103,10 +103,10 @@ def test_remote_mcp_client_gets_search_route_prompt() -> None:
     text = client.get_prompt(
         server="lufthansa",
         prompt_name="search_route",
-        arguments={"origin": "TIA", "destination": "FRA", "from_date": "2025-09-15"},
+        arguments={"origin": "TIA", "destination": "FRA", "from_date": "2027-09-15"},
     )
 
-    assert text == "Find flights from TIA to FRA on 2025-09-15."
+    assert text == "Find flights from TIA to FRA on 2027-09-15."
 
 
 def test_remote_mcp_client_reads_airport_alias_without_server() -> None:

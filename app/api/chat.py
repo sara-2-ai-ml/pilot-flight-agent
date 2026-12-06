@@ -60,5 +60,26 @@ def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
         conversation_id=state.conversation_id,
         message=run_outbound_guards(message, settings=settings),
         pending_approval=getattr(state, "pending_approval", None),
+        flight_options=_flight_options_payload(state),
         debug=debug,
     )
+
+
+def _flight_options_payload(state) -> dict[str, object] | None:
+    """Structured flight options when this turn's reply lists flights (None otherwise)."""
+    user_context = getattr(state, "user_context", None)
+    if not isinstance(user_context, dict) or user_context.get("last_reply_kind") != "flight_results":
+        return None
+    search = state.flight_search
+    if not search.results:
+        return None
+    return {
+        "origin": search.origin,
+        "destination": search.destination,
+        "date": search.date,
+        "return_date": search.return_date,
+        "trip_type": search.trip_type,
+        "passengers": search.passengers,
+        "outbound": [option.model_dump() for option in search.results],
+        "return": [option.model_dump() for option in search.return_results],
+    }

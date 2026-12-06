@@ -38,7 +38,7 @@ def test_redact_pii_masks_phone() -> None:
 
 
 def test_redact_pii_leaves_normal_flight_text_untouched() -> None:
-    message = "Found 3 mock flights from TIA to FRA on 2025-09-15."
+    message = "Found 3 mock flights from TIA to FRA on 2027-09-15."
 
     result = redact_pii(message, settings=Settings())
 

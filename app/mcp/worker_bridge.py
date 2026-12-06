@@ -7,7 +7,7 @@ from typing import Any
 from app.agent.state import AgentState
 from app.agent.workers.base import WorkerResult
 from app.models.booking import BookingStatus
-from app.models.flight import FlightOption
+from app.models.flight import FlightOption, FlightStatusInfo
 from app.tools.booking_service import parse_passenger_name
 
 
@@ -42,6 +42,22 @@ def apply_validate_options(state: AgentState) -> WorkerResult:
     from app.tools.flight_service import FlightSearchService
 
     return FlightSearchService().validate_options(state)
+
+
+def apply_flight_status(state: AgentState, payload: dict[str, Any]) -> WorkerResult:
+    """Validate an MCP status payload and apply it to conversation state."""
+    if not payload.get("found"):
+        flight_number = str(payload.get("flight_number") or "the requested flight")
+        return WorkerResult(message=f"No status found for flight {flight_number}.", success=False)
+
+    status = FlightStatusInfo.model_validate(
+        {key: value for key, value in payload.items() if key != "found"},
+    )
+    state.flight_search.last_status = status
+    return WorkerResult(
+        message=f"Status for {status.flight_number} on {status.date}: {status.status}.",
+        success=True,
+    )
 
 
 def apply_create_booking(state: AgentState, payload: dict[str, Any]) -> WorkerResult:

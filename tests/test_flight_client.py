@@ -16,9 +16,9 @@ def test_mock_flight_api_client_returns_domain_models() -> None:
     options = client.search_schedules(
         origin="TIA",
         destination="FRA",
-        from_date="2025-09-15",
+        from_date="2027-09-15",
     )
-    status = client.get_flight_status(flight_number="LH400", date="2025-09-15")
+    status = client.get_flight_status(flight_number="LH400", date="2027-09-15")
 
     assert len(options) == 3
     assert options[0].origin == "TIA"

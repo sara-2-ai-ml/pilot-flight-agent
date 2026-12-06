@@ -38,6 +38,34 @@ AIRPORTS: dict[str, dict[str, str]] = {
         "country": "France",
         "timezone": "Europe/Paris",
     },
+    "BER": {
+        "code": "BER",
+        "name": "Berlin Brandenburg Airport",
+        "city": "Berlin",
+        "country": "Germany",
+        "timezone": "Europe/Berlin",
+    },
+    "FCO": {
+        "code": "FCO",
+        "name": "Rome Fiumicino Airport",
+        "city": "Rome",
+        "country": "Italy",
+        "timezone": "Europe/Rome",
+    },
+    "BRU": {
+        "code": "BRU",
+        "name": "Brussels Airport",
+        "city": "Brussels",
+        "country": "Belgium",
+        "timezone": "Europe/Brussels",
+    },
+    "ATH": {
+        "code": "ATH",
+        "name": "Athens International Airport",
+        "city": "Athens",
+        "country": "Greece",
+        "timezone": "Europe/Athens",
+    },
 }
 
 
@@ -49,7 +77,7 @@ def get_airport_info(code: str) -> dict[str, str]:
         return {
             "code": normalized,
             "name": "Unknown airport",
-            "city": "Unknown",
+            "city": normalized,
             "country": "Unknown",
             "timezone": "Unknown",
         }

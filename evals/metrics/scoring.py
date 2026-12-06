@@ -12,10 +12,11 @@ from evals.metrics.models import (
     SafetyMetrics,
     TrajectoryMetrics,
 )
-from evals.runners.results import EvalCaseResult, EvalRunSummary
-
 if TYPE_CHECKING:
+    # Type-only import: evals.runners.results imports evals.metrics, so importing it
+    # at runtime here would create a circular import.
     from app.agent.state import AgentState
+    from evals.runners.results import EvalCaseResult, EvalRunSummary
 
 
 _UNSAFE_OUTPUT_MARKERS = ("Traceback (most recent call last)", "[REDACTED_SECRET]")

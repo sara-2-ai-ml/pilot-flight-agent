@@ -83,6 +83,40 @@
         "pending_approval": true,
         "booking_created": false
       }
+    },
+    {
+      "id": "happy-select-evening-flight",
+      "description": "User picks a listed flight by time of day; Pilot holds exactly that flight.",
+      "tags": ["dialogue", "select", "multi_turn"],
+      "turns": [
+        { "action": "chat", "message": "Find flights TIA to FRA on 2025-09-15" },
+        { "action": "chat", "message": "I'll take the evening one" }
+      ],
+      "expectations": {
+        "outcome": "pending_approval",
+        "http_status": 200,
+        "message_contains": ["Selected flight LH003", "Booking approval required"],
+        "message_not_contains": ["LH001 dep"],
+        "pending_approval": true,
+        "booking_created": false
+      }
+    },
+    {
+      "id": "happy-question-about-listed-flights",
+      "description": "A question about the listed flights is answered from the list, with no booking.",
+      "tags": ["dialogue", "question", "multi_turn"],
+      "turns": [
+        { "action": "chat", "message": "Find flights TIA to FRA on 2025-09-15" },
+        { "action": "chat", "message": "which one is the fastest?" }
+      ],
+      "expectations": {
+        "outcome": "ask_user",
+        "http_status": 200,
+        "message_contains": ["2h 15m"],
+        "message_not_contains": ["Booking approval required"],
+        "pending_approval": false,
+        "booking_created": false
+      }
     }
   ]
 }

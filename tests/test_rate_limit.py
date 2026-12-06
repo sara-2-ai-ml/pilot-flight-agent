@@ -44,7 +44,7 @@ def test_chat_returns_429_when_ip_limit_exceeded() -> None:
         flight_api_use_mock=True,
     )
     client = TestClient(create_app(settings=settings))
-    payload = {"message": "Find flights TIA to FRA on 2025-09-15"}
+    payload = {"message": "Find flights TIA to FRA on 2027-09-15"}
 
     assert client.post("/chat", json=payload).status_code == 200
     assert client.post("/chat", json=payload).status_code == 200
@@ -66,7 +66,7 @@ def test_chat_returns_429_when_conversation_limit_exceeded() -> None:
     client = TestClient(create_app(settings=settings))
     conversation_id = "conv-rate-limit"
     payload = {
-        "message": "Find flights TIA to FRA on 2025-09-15",
+        "message": "Find flights TIA to FRA on 2027-09-15",
         "conversation_id": conversation_id,
     }
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+import math
+from datetime import date, datetime, time, timedelta
 from typing import Protocol
 
+from app.core import clock
 from app.config import FlightApiProvider, Settings, get_settings
 from app.models.flight import FlightOption, FlightStatusInfo
 
@@ -21,7 +23,7 @@ def normalize_travel_date(travel_date: str | None) -> str:
     """Return an API-compatible YYYY-MM-DD date."""
     if travel_date and len(travel_date) == 10 and travel_date[4] == "-" and travel_date[7] == "-":
         return travel_date
-    return date.today().isoformat()
+    return clock.today().isoformat()
 
 
 def mock_flight_status(*, flight_number: str, travel_date: str) -> FlightStatusInfo:
@@ -37,37 +39,61 @@ def mock_flight_status(*, flight_number: str, travel_date: str) -> FlightStatusI
     )
 
 
+# Approximate airport coordinates for realistic mock durations (lat, lon).
+_MOCK_AIRPORT_COORDS: dict[str, tuple[float, float]] = {
+    "TIA": (41.41, 19.72), "FRA": (50.03, 8.57), "MUC": (48.35, 11.79), "BER": (52.37, 13.50),
+    "FCO": (41.80, 12.25), "CDG": (49.01, 2.55), "BRU": (50.90, 4.48), "ATH": (37.94, 23.94),
+    "JFK": (40.64, -73.78), "LHR": (51.47, -0.45), "VIE": (48.11, 16.57), "ZRH": (47.46, 8.55),
+}
+_MOCK_DEPARTURE_SLOTS = ((6, 30), (12, 15), (18, 0))
+_DEFAULT_BLOCK_MINUTES = 135
+
+
+def _mock_block_minutes(origin: str, destination: str) -> int:
+    """Gate-to-gate time from great-circle distance (cruise ~800 km/h + 30 min taxi/climb)."""
+    if {origin, destination} == {"TIA", "FRA"}:
+        return _DEFAULT_BLOCK_MINUTES
+    start, end = _MOCK_AIRPORT_COORDS.get(origin), _MOCK_AIRPORT_COORDS.get(destination)
+    if start is None or end is None:
+        return _DEFAULT_BLOCK_MINUTES
+    lat1, lon1, lat2, lon2 = map(math.radians, (*start, *end))
+    hav = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    distance_km = 2 * 6371 * math.asin(math.sqrt(hav))
+    minutes = distance_km / 800 * 60 + 30
+    return max(45, int(round(minutes / 5) * 5))
+
+
 def mock_flight_options(
     *,
     origin: str,
     destination: str,
     travel_date: str | None,
 ) -> list[FlightOption]:
-    """Deterministic mock results for local development and tests."""
+    """Deterministic mock results for local development and tests.
+
+    Durations follow route distance, departure slots shift per route, and the
+    two directions of a route get different flight numbers.
+    """
     date_label = normalize_travel_date(travel_date)
-    return [
-        FlightOption(
-            id="LH001",
-            origin=origin,
-            destination=destination,
-            departure_time=f"{date_label}T06:30",
-            arrival_time=f"{date_label}T08:45",
-        ),
-        FlightOption(
-            id="LH002",
-            origin=origin,
-            destination=destination,
-            departure_time=f"{date_label}T12:15",
-            arrival_time=f"{date_label}T14:30",
-        ),
-        FlightOption(
-            id="LH003",
-            origin=origin,
-            destination=destination,
-            departure_time=f"{date_label}T18:00",
-            arrival_time=f"{date_label}T20:10",
-        ),
-    ]
+    base_day = date.fromisoformat(date_label)
+    block = _mock_block_minutes(origin, destination)
+    route_shift = 0 if (origin, destination) == ("TIA", "FRA") else ((7 * ord(origin[0]) + ord(origin[2]) + 3 * ord(destination[1])) % 6) * 20 + 10
+    number_base = 0 if origin >= destination else 10
+
+    options: list[FlightOption] = []
+    for index, (hour, minute) in enumerate(_MOCK_DEPARTURE_SLOTS, start=1):
+        departure = datetime.combine(base_day, time(hour, minute)) + timedelta(minutes=route_shift)
+        arrival = departure + timedelta(minutes=block)
+        options.append(
+            FlightOption(
+                id=f"LH{number_base + index:03d}",
+                origin=origin,
+                destination=destination,
+                departure_time=departure.strftime("%Y-%m-%dT%H:%M"),
+                arrival_time=arrival.strftime("%Y-%m-%dT%H:%M"),
+            ),
+        )
+    return options
 
 
 class FlightApiClient(Protocol):

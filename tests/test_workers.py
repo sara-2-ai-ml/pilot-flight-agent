@@ -27,7 +27,7 @@ def _direct_adapter(tmp_path) -> DirectToolAdapter:
 def test_flight_worker_executes_supported_actions(tmp_path) -> None:
     worker = FlightWorker(adapter=_direct_adapter(tmp_path))
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     search = worker.execute("search_flights", state)
     validate = worker.execute("validate_options", state)
@@ -46,6 +46,19 @@ def test_flight_worker_rejects_unknown_action() -> None:
 
     assert result.success is False
     assert "does not support" in result.message
+
+
+def test_flight_worker_executes_get_flight_status(tmp_path) -> None:
+    worker = FlightWorker(adapter=_direct_adapter(tmp_path))
+    state = AgentState.new(conversation_id="conv-status", trace_id="trace-status")
+    state.user_message = "What is the status of LH400 on 2027-09-15?"
+
+    result = worker.execute("get_flight_status", state)
+
+    assert result.success is True
+    assert "LH400" in result.message
+    assert state.flight_search.last_status is not None
+    assert state.flight_search.last_status.status == "On Time"
 
 
 def test_booking_worker_executes_create_booking(tmp_path) -> None:
@@ -88,7 +101,7 @@ def test_get_worker_uses_default_registry() -> None:
 
     assert isinstance(worker, FlightWorker)
     state = AgentState.new(conversation_id="c", trace_id="t")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     result = worker.execute("search_flights", state)
     assert isinstance(result, WorkerResult)
     assert result.success is True
@@ -97,7 +110,7 @@ def test_get_worker_uses_default_registry() -> None:
 def test_flight_worker_isolated_does_not_touch_booking_state(tmp_path) -> None:
     worker = FlightWorker(adapter=_direct_adapter(tmp_path))
     state = AgentState.new(conversation_id="conv-isolated-flight", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     search = worker.execute("search_flights", state)
     validate = worker.execute("validate_options", state)
@@ -112,13 +125,13 @@ def test_flight_worker_isolated_does_not_touch_booking_state(tmp_path) -> None:
 def test_flight_worker_isolated_search_populates_flight_domain(tmp_path) -> None:
     worker = FlightWorker(adapter=_direct_adapter(tmp_path))
     state = AgentState.new(conversation_id="conv-flight-domain", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     worker.execute("search_flights", state)
 
     assert state.flight_search.origin == "TIA"
     assert state.flight_search.destination == "FRA"
-    assert state.flight_search.date == "2025-09-15"
+    assert state.flight_search.date == "2027-09-15"
     assert len(state.flight_search.results) == 3
 
 

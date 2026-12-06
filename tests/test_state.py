@@ -3,6 +3,7 @@
 from app.agent.state import (
     AgentState,
     InMemoryStateStore,
+    SQLiteStateStore,
     create_state_for_turn,
     detect_language,
     get_state_store,
@@ -76,6 +77,63 @@ def test_detect_language() -> None:
     assert detect_language("Desha te rezervoj nje fluturim") == Language.SQ
 
 
+def test_conversation_language_survives_neutral_and_single_english_follow_ups() -> None:
+    state = create_state_for_turn(
+        conversation_id="conv-language",
+        trace_id="trace1",
+        user_message="dua nje fluturim",
+    )
+
+    update_from_user_message(state, user_message="Berlin", trace_id="trace2")
+    assert state.language == Language.SQ
+
+    update_from_user_message(
+        state,
+        user_message="I am in Tirana and want to go to Berlin",
+        trace_id="trace3",
+    )
+    assert state.language == Language.SQ
+
+    update_from_user_message(state, user_message="17 October", trace_id="trace4")
+    assert state.language == Language.SQ
+
+
+def test_conversation_language_switches_after_two_consistent_explicit_turns() -> None:
+    state = create_state_for_turn(
+        conversation_id="conv-language-switch",
+        trace_id="trace1",
+        user_message="dua nje fluturim",
+    )
+
+    update_from_user_message(state, user_message="I want to travel", trace_id="trace2")
+    assert state.language == Language.SQ
+    update_from_user_message(state, user_message="Book a flight", trace_id="trace3")
+    assert state.language == Language.EN
+
+
+def test_explicit_language_override_is_immediate_and_persistent() -> None:
+    state = create_state_for_turn(
+        conversation_id="conv-explicit-language",
+        trace_id="trace1",
+        user_message="hi",
+    )
+
+    update_from_user_message(state, user_message="fol shqip", trace_id="trace2")
+    assert state.language == Language.SQ
+    assert state.user_context["explicit_language"] == "sq"
+
+    update_from_user_message(
+        state,
+        user_message="I will depart from Greece",
+        trace_id="trace3",
+    )
+    assert state.language == Language.SQ
+
+    update_from_user_message(state, user_message="speak English", trace_id="trace4")
+    assert state.language == Language.EN
+    assert state.user_context["explicit_language"] == "en"
+
+
 def test_in_memory_store_persists_session() -> None:
     store = InMemoryStateStore()
     state = create_state_for_turn(
@@ -138,3 +196,102 @@ def test_get_state_store_returns_singleton() -> None:
     assert get_state_store() is get_state_store()
 
 
+def test_sqlite_store_survives_reinstantiation(tmp_path) -> None:
+    db_path = tmp_path / "conversations.db"
+    state = create_state_for_turn(
+        conversation_id="persistent-conv",
+        trace_id="trace1",
+        user_message="Hello",
+    )
+    SQLiteStateStore(str(db_path)).save(state)
+
+    restored = SQLiteStateStore(str(db_path)).get("persistent-conv")
+
+    assert restored == state
+
+
+def test_sqlite_store_round_trip_preserves_full_agent_state(tmp_path) -> None:
+    from app.models.agent import EvaluationStatus, ReflectionRecord, ToolCallRecord
+    from app.models.flight import FlightOption, FlightStatusInfo
+    from app.models.planning import Plan, PlanStep, StepStatus, Worker
+
+    state = create_state_for_turn(
+        conversation_id="full-state",
+        trace_id="trace-full",
+        user_message="Book LH400",
+    )
+    state.current_intent = "book_flight"
+    state.user_context = {"awaiting": "preferences"}
+    state.plan = Plan(
+        goal="Book a flight",
+        steps=[
+            PlanStep(
+                id="search",
+                worker=Worker.FLIGHT,
+                action="search_flights",
+                status=StepStatus.COMPLETED,
+            ),
+        ],
+    )
+    state.flight_search.results = [
+        FlightOption(
+            id="LH400",
+            origin="FRA",
+            destination="JFK",
+            departure_time="2027-09-15T10:00",
+            arrival_time="2027-09-15T13:30",
+        ),
+    ]
+    state.flight_search.last_status = FlightStatusInfo(
+        flight_number="LH400",
+        date="2027-09-15",
+        status="On Time",
+    )
+    state.pending_approval = {"action": "create_booking", "step_id": "booking"}
+    state.tool_history = [
+        ToolCallRecord(tool="flight", action="search_flights", status="completed"),
+    ]
+    state.reflection_history = [ReflectionRecord(status=EvaluationStatus.CONTINUE)]
+    state.iteration_count = 3
+    state.llm_call_count = 1
+    state.token_usage = 42
+    state.step_retry_counts = {"search": 1}
+    state.replan_count = 1
+    state.pending_question = "Continue?"
+    store = SQLiteStateStore(str(tmp_path / "state.db"))
+
+    store.save(state)
+    restored = store.get(state.conversation_id)
+
+    assert restored == state
+
+
+def test_sqlite_store_clear_removes_persisted_state(tmp_path) -> None:
+    store = SQLiteStateStore(str(tmp_path / "state.db"))
+    state = AgentState.new(conversation_id="clear-me", trace_id="trace")
+    store.save(state)
+
+    store.clear()
+
+    assert store.get("clear-me") is None
+
+
+def test_two_sqlite_store_instances_share_conversation_state(tmp_path) -> None:
+    db_path = tmp_path / "shared.db"
+    writer = SQLiteStateStore(str(db_path))
+    reader = SQLiteStateStore(str(db_path))
+    state = AgentState.new(conversation_id="shared-conv", trace_id="trace")
+    state.user_message = "Shared state"
+
+    writer.save(state)
+
+    assert reader.get("shared-conv") == state
+
+
+def test_in_memory_store_remains_available_for_injected_tests() -> None:
+    store = InMemoryStateStore()
+    state = AgentState.new(conversation_id="memory", trace_id="trace")
+
+    store.save(state)
+
+    assert store.get("memory") == state

@@ -16,11 +16,11 @@ def test_build_create_booking_approval_includes_route_and_flight_details() -> No
     state.user_message = "Book flight for Ana Krasniqi"
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "FRA"
-    state.flight_search.date = "2025-09-15"
+    state.flight_search.date = "2027-09-15"
     state.flight_search.results = mock_flight_options(
         origin="TIA",
         destination="FRA",
-        travel_date="2025-09-15",
+        travel_date="2027-09-15",
     )
     state.flight_search.selected_option_id = "LH001"
     step = build_default_flight_plan("Book").steps[2]
@@ -32,12 +32,12 @@ def test_build_create_booking_approval_includes_route_and_flight_details() -> No
     assert approval.passenger == "Ana Krasniqi"
     assert approval.route.origin == "TIA"
     assert approval.route.destination == "FRA"
-    assert approval.route.date == "2025-09-15"
+    assert approval.route.date == "2027-09-15"
     assert approval.route.origin_city == "Tirana"
     assert approval.route.destination_city == "Frankfurt"
     assert approval.flight.id == "LH001"
-    assert approval.flight.departure_time == "2025-09-15T06:30"
-    assert approval.flight.arrival_time == "2025-09-15T08:45"
+    assert approval.flight.departure_time == "2027-09-15T06:30"
+    assert approval.flight.arrival_time == "2027-09-15T08:45"
     assert approval.flight_id == "LH001"
 
 
@@ -48,7 +48,7 @@ def test_chat_response_includes_structured_pending_approval() -> None:
     response = client.post(
         "/chat",
         json={
-            "message": "Book flights TIA to FRA on 2025-09-15 for Ana Krasniqi",
+            "message": "Book flights TIA to FRA on 2027-09-15 for Ana Krasniqi",
             "conversation_id": conversation_id,
         },
     )
@@ -60,9 +60,9 @@ def test_chat_response_includes_structured_pending_approval() -> None:
     assert pending["passenger"] == "Ana Krasniqi"
     assert pending["route"]["origin"] == "TIA"
     assert pending["route"]["destination"] == "FRA"
-    assert pending["route"]["date"] == "2025-09-15"
+    assert pending["route"]["date"] == "2027-09-15"
     assert pending["flight"]["id"] == "LH001"
-    assert pending["flight"]["departure_time"] == "2025-09-15T06:30"
+    assert pending["flight"]["departure_time"] == "2027-09-15T06:30"
 
 
 def test_get_pending_approval_endpoint_returns_full_payload() -> None:
@@ -70,7 +70,7 @@ def test_get_pending_approval_endpoint_returns_full_payload() -> None:
     conversation_id = "conv-approval-get"
 
     run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id=conversation_id,
         store=get_state_store(),

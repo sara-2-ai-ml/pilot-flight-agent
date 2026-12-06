@@ -1,10 +1,17 @@
 """Shared pytest fixtures."""
 
+from datetime import date
+
 import pytest
 
-from app.agent.state import get_state_store
+from app.agent.state import configure_state_store, get_state_store
 from app.agent.workers import reset_worker_registry
 from app.config import get_settings
+from app.core import clock
+
+# Tests are written against a fixed calendar so they never start failing as real
+# dates pass. Individual tests can re-pin with ``clock.freeze_today(...)``.
+TEST_TODAY = date(2026, 9, 1)
 from app.tools.adapters import clear_tool_adapter_cache
 
 
@@ -36,8 +43,11 @@ def reset_circuit_breakers() -> None:
 
 
 @pytest.fixture(autouse=True)
-def clear_state_store() -> None:
-    get_state_store().clear()
+def clear_state_store(tmp_path, monkeypatch) -> None:
+    state_db_path = tmp_path / "conversations.db"
+    monkeypatch.setenv("STATE_DB_PATH", str(state_db_path))
+    get_settings.cache_clear()
+    configure_state_store(str(state_db_path)).clear()
     yield
     get_state_store().clear()
 
@@ -53,3 +63,10 @@ def isolated_booking_db(tmp_path, monkeypatch) -> None:
     get_settings.cache_clear()
     clear_tool_adapter_cache()
     reset_worker_registry()
+
+
+@pytest.fixture(autouse=True)
+def pinned_today():
+    clock.freeze_today(TEST_TODAY)
+    yield TEST_TODAY
+    clock.freeze_today(None)

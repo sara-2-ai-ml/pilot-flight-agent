@@ -6,7 +6,12 @@ from typing import Any
 
 from app.config import Settings, get_settings
 from app.core.errors import FlightUnavailableError
-from app.tools.flight_client import FlightApiClient, create_flight_api_client, normalize_travel_date
+from app.tools.flight_client import (
+    FlightApiClient,
+    FlightApiError,
+    create_flight_api_client,
+    normalize_travel_date,
+)
 
 
 def search_flights_handler(

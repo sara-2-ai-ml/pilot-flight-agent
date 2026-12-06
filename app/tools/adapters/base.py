@@ -21,5 +21,8 @@ class ToolAdapter(Protocol):
     def validate_options(self, state: AgentState) -> WorkerResult:
         """Validate and select a flight option in session state."""
 
+    def get_flight_status(self, state: AgentState) -> WorkerResult:
+        """Fetch status for the flight number in the current user message."""
+
     def create_booking(self, state: AgentState) -> WorkerResult:
         """Create a booking and populate session booking state."""

@@ -112,7 +112,7 @@ def test_execute_step_collects_worker_and_tool_spans() -> None:
 
 def test_chat_request_logs_readable_trace_tree(log_capture: io.StringIO) -> None:
     client = TestClient(app)
-    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2025-09-15"})
+    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2027-09-15"})
 
     assert response.status_code == 200
 

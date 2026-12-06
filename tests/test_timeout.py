@@ -75,7 +75,7 @@ def test_lufthansa_client_fails_when_request_hangs() -> None:
     client._http.request = _raise_timeout  # type: ignore[method-assign]
 
     with pytest.raises(LufthansaApiError, match="timed out"):
-        client.get_schedules(origin="TIA", destination="FRA", from_date="2025-09-15")
+        client.get_schedules(origin="TIA", destination="FRA", from_date="2027-09-15")
 
 
 def test_llm_planner_raises_planning_error_on_timeout() -> None:

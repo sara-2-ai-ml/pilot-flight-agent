@@ -18,7 +18,7 @@ def _sample_record(*, booking_id: str = "BK-TEST001") -> BookingRecord:
         flight_id="LH001",
         passenger="Ana Krasniqi",
         status=BookingStatus.PENDING,
-        created_at="2025-09-15T10:00:00+00:00",
+        created_at="2027-09-15T10:00:00+00:00",
     )
 
 

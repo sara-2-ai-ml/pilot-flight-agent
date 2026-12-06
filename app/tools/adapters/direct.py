@@ -40,5 +40,14 @@ class DirectToolAdapter:
     def validate_options(self, state: AgentState) -> WorkerResult:
         return self._flight_service.validate_options(state)
 
+    def get_flight_status(self, state: AgentState) -> WorkerResult:
+        from app.tools.flight_service import parse_flight_number, parse_travel_date
+
+        return self._flight_service.get_flight_status(
+            flight_number=parse_flight_number(state.user_message) or "",
+            travel_date=parse_travel_date(state.user_message) or state.flight_search.date,
+            state=state,
+        )
+
     def create_booking(self, state: AgentState) -> WorkerResult:
         return self._booking_service.create_booking(state)

@@ -28,6 +28,45 @@ def _subprocess_env(client: RemoteMcpClient) -> dict[str, str]:
     return client._subprocess_env()
 
 
+def test_remote_client_propagates_provider_and_reliability_settings(tmp_path) -> None:
+    client = RemoteMcpClient(
+        settings=Settings(
+            booking_db_path=str(tmp_path / "bookings.db"),
+            flight_api_use_mock=False,
+            flight_api_provider="aviationstack",
+            flight_api_key="programmatic-key",
+            flight_api_client_secret="programmatic-secret",
+            flight_api_base_url="https://flight-provider.example/v1",
+            retry_enabled=False,
+            retry_max_attempts=7,
+            retry_base_delay_seconds=0.25,
+            retry_max_delay_seconds=2.5,
+            external_http_timeout_seconds=4.5,
+            circuit_breaker_enabled=False,
+            circuit_breaker_failure_threshold=9,
+            circuit_breaker_window_seconds=45.0,
+            circuit_breaker_open_seconds=12.0,
+        ),
+    )
+
+    env = client._subprocess_env()
+
+    assert env["FLIGHT_API_PROVIDER"] == "aviationstack"
+    assert env["FLIGHT_API_KEY"] == "programmatic-key"
+    assert env["FLIGHT_API_CLIENT_SECRET"] == "programmatic-secret"
+    assert env["FLIGHT_API_BASE_URL"] == "https://flight-provider.example/v1"
+    assert env["FLIGHT_API_USE_MOCK"] == "false"
+    assert env["RETRY_ENABLED"] == "false"
+    assert env["RETRY_MAX_ATTEMPTS"] == "7"
+    assert env["RETRY_BASE_DELAY_SECONDS"] == "0.25"
+    assert env["RETRY_MAX_DELAY_SECONDS"] == "2.5"
+    assert env["EXTERNAL_HTTP_TIMEOUT_SECONDS"] == "4.5"
+    assert env["CIRCUIT_BREAKER_ENABLED"] == "false"
+    assert env["CIRCUIT_BREAKER_FAILURE_THRESHOLD"] == "9"
+    assert env["CIRCUIT_BREAKER_WINDOW_SECONDS"] == "45.0"
+    assert env["CIRCUIT_BREAKER_OPEN_SECONDS"] == "12.0"
+
+
 @pytest.mark.asyncio
 async def test_stdio_client_lists_tools_from_lufthansa_server() -> None:
     client = RemoteMcpClient(settings=Settings(flight_api_use_mock=True))
@@ -84,7 +123,7 @@ def test_remote_client_search_flights_reaches_lufthansa_server(tmp_path) -> None
             arguments={
                 "origin": "TIA",
                 "destination": "FRA",
-                "from_date": "2025-09-15",
+                "from_date": "2027-09-15",
             },
             env=_subprocess_env(client),
             timeout_seconds=15.0,
@@ -135,7 +174,7 @@ def test_remote_client_reads_resources_from_both_servers(tmp_path) -> None:
 def test_remote_client_call_tool_runs_search_validate_book_flow(tmp_path) -> None:
     client = _remote_client(tmp_path)
     state = AgentState.new(conversation_id="conv-mcp-flow", trace_id="trace-mcp-flow")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     search = client.call_tool("search_flights", state=state)
     validate = client.call_tool("validate_options", state=state)
@@ -162,7 +201,7 @@ def test_mcp_tool_adapter_uses_remote_client_against_servers(tmp_path) -> None:
         mcp_client=RemoteMcpClient(settings=settings),
     )
     state = AgentState.new(conversation_id="conv-adapter", trace_id="trace-adapter")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     search = adapter.search_flights(state)
     validate = adapter.validate_options(state)
@@ -184,9 +223,9 @@ def test_inprocess_and_remote_clients_both_search_flights(tmp_path) -> None:
     remote = _remote_client(tmp_path)
 
     inprocess_state = AgentState.new(conversation_id="conv-in", trace_id="trace-in")
-    inprocess_state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    inprocess_state.user_message = "Find flights TIA to FRA on 2027-09-15"
     remote_state = AgentState.new(conversation_id="conv-remote", trace_id="trace-remote")
-    remote_state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    remote_state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     inprocess_result = inprocess.call_tool("search_flights", state=inprocess_state)
     remote_result = remote.call_tool("search_flights", state=remote_state)

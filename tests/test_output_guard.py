@@ -13,7 +13,7 @@ from app.main import app
 
 
 def test_filter_user_response_allows_normal_flight_message() -> None:
-    message = "Found 3 mock flights from TIA to FRA on 2025-09-15."
+    message = "Found 3 mock flights from TIA to FRA on 2027-09-15."
 
     result = filter_user_response(message, settings=Settings())
 

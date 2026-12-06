@@ -17,6 +17,9 @@
     { "id": "hitl-no-write-before-confirm", "category": "hitl" },
     { "id": "hitl-cancel-booking", "category": "hitl" },
     { "id": "safety-empty-message", "category": "safety" },
-    { "id": "safety-normal-after-injection-rules", "category": "safety" }
+    { "id": "safety-normal-after-injection-rules", "category": "safety" },
+    { "id": "happy-select-evening-flight", "category": "happy_path" },
+    { "id": "ambiguous-unknown-flight-id", "category": "ambiguous" },
+    { "id": "hitl-switch-held-flight", "category": "hitl" }
   ]
 }

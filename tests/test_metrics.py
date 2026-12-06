@@ -122,7 +122,7 @@ def test_run_chat_logs_turn_metrics(log_capture: io.StringIO) -> None:
     store = InMemoryStateStore()
 
     run_chat(
-        user_message="Find flights TIA to FRA on 2025-09-15",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace-metrics-1",
         conversation_id="conv-metrics",
         store=store,
@@ -148,7 +148,7 @@ def test_chat_response_log_includes_session_metrics(log_capture: io.StringIO, tm
         booking_db_path=str(db_path),
     )
     client = TestClient(create_app(settings))
-    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2025-09-15"})
+    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2027-09-15"})
 
     assert response.status_code == 200
 

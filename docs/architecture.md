@@ -28,7 +28,7 @@ flowchart TB
     FlightSvc["Flight services\nmock / Lufthansa API"]
     BookingSvc["Booking service\nSQLite + audit"]
     MCP["MCP servers\nstdio subprocesses"]
-    Store["In-memory\nAgentState store"]
+    Store["SQLite\nAgentState store"]
 
     User -->|HTTP| API
     API --> Guards
@@ -112,7 +112,7 @@ Cancel via `POST /approvals/cancel` clears approval state and skips the booking 
 | **Evaluator** | `app/agent/reflection.py` | After each step: CONTINUE, RETRY, REPLAN, ASK_USER, FAIL |
 | **Replanning** | `app/agent/replanning.py` | Replace plan when evaluator requests REPLAN |
 | **Budget** | `app/agent/budget.py` | Iteration, tool, LLM, token, latency limits |
-| **State store** | `app/agent/state.py` | In-memory `AgentState` per `conversation_id` |
+| **State store** | `app/agent/state.py` | Persistent SQLite `AgentState` per `conversation_id`; in-memory implementation for tests |
 
 ### Default flight plan
 
@@ -167,7 +167,7 @@ MCP servers live under `app/mcp/servers/` (`lufthansa_server`, `booking_server`)
 | History | `tool_history`, `reflection_history` |
 | Budget | `step_retry_counts`, `replan_count`, token/LLM counters |
 
-State persists in an in-memory store (development/tests). HTTP handlers and `run_chat()` share the same store via `get_state_store()`.
+State persists in a dedicated SQLite database configured by `STATE_DB_PATH`. HTTP handlers and `run_chat()` share the same store via `get_state_store()`; `InMemoryStateStore` remains available for isolated tests.
 
 ## Security architecture
 

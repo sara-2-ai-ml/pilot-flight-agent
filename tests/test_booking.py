@@ -45,7 +45,7 @@ def _queue_booking_approval(
     settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
 
     run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace-hitl",
         conversation_id=conversation_id,
         settings=settings,
@@ -159,7 +159,7 @@ def test_hitl_http_chat_and_confirm_flow(tmp_path) -> None:
 
     chat = client.post(
         "/chat",
-        json={"message": "Book flights TIA to FRA on 2025-09-15", "conversation_id": "conv-http-hitl"},
+        json={"message": "Book flights TIA to FRA on 2027-09-15", "conversation_id": "conv-http-hitl"},
     )
     assert chat.status_code == 200
     chat_body = chat.json()

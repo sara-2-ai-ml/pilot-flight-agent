@@ -19,9 +19,11 @@ class FlightWorker(BaseWorker):
 
     @property
     def supported_actions(self) -> frozenset[str]:
-        return frozenset({"search_flights", "validate_options"})
+        return frozenset({"search_flights", "validate_options", "get_flight_status"})
 
     def _run(self, action: str, state: AgentState) -> WorkerResult:
         if action == "search_flights":
             return self._adapter.search_flights(state)
+        if action == "get_flight_status":
+            return self._adapter.get_flight_status(state)
         return self._adapter.validate_options(state)

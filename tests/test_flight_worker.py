@@ -11,7 +11,7 @@ def test_flight_worker_search_updates_state() -> None:
         adapter=DirectToolAdapter(settings=Settings(flight_api_use_mock=True)),
     )
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     result = worker.execute("search_flights", state)
 
@@ -33,7 +33,7 @@ def test_flight_worker_runs_search_then_validate() -> None:
         adapter=DirectToolAdapter(settings=Settings(flight_api_use_mock=True)),
     )
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     search = worker.execute("search_flights", state)
     validate = worker.execute("validate_options", state)

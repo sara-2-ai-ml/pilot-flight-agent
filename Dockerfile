@@ -7,6 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOST=0.0.0.0 \
     PORT=8000 \
     BOOKING_DB_PATH=/app/data/bookings.db \
+    STATE_DB_PATH=/app/data/conversations.db \
     PLANNER_USE_MOCK=true \
     FLIGHT_API_USE_MOCK=true \
     TOOLS_MODE=direct \

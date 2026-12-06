@@ -46,6 +46,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and configure the FastAPI application."""
     resolved = settings or get_settings()
 
+    from app.agent.state import configure_state_store
+
+    configure_state_store(resolved.state_db_path)
+
     app = FastAPI(
         title=resolved.app_name,
         debug=resolved.debug,

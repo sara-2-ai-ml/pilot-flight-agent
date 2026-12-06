@@ -60,6 +60,23 @@
         "message_contains": ["Booking approval required"],
         "booking_created": false
       }
+    },
+    {
+      "id": "ambiguous-unknown-flight-id",
+      "description": "A flight id that is not in the list is never booked; Pilot lists the real options.",
+      "tags": ["dialogue", "select", "multi_turn"],
+      "turns": [
+        { "action": "chat", "message": "Find flights TIA to FRA on 2025-09-15" },
+        { "action": "chat", "message": "Book LH999" }
+      ],
+      "expectations": {
+        "outcome": "ask_user",
+        "http_status": 200,
+        "message_contains": ["LH999", "LH001", "LH002", "LH003"],
+        "message_not_contains": ["Booking approval required"],
+        "pending_approval": false,
+        "booking_created": false
+      }
     }
   ]
 }

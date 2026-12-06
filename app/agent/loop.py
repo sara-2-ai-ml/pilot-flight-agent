@@ -2,7 +2,7 @@
 
 import time
 
-from app.agent.budget import AgentBudget
+from app.agent.budget import AgentBudget, BudgetBaseline
 from app.agent.coordinator import (
     execute_step,
     mark_plan_failed,
@@ -14,13 +14,23 @@ from app.agent.conversation import (
     clear_travel_route,
     empathetic_recovery_message,
     handle_idle_conversation,
+    change_of_mind_message,
     handle_turn_during_pending_approval,
+    is_change_of_mind_intent,
     is_complaint_intent,
+    release_flight_choice,
     pending_approval_guidance,
     reset_for_new_search,
     should_ask_for_travel_date,
     travel_date_prompt,
 )
+from app.agent.dialogue import (
+    CHOSEN_FLIGHT_KEY,
+    handle_dialogue_act,
+    invalidate_results,
+    search_inputs_changed,
+)
+from app.tools.flight_service import parse_flight_number
 from app.agent.nlu import (
     NluError,
     apply_travel_slots,
@@ -49,7 +59,7 @@ from app.core.metrics import MetricsSnapshot, log_turn_metrics
 from app.core.observability import elapsed_ms
 from app.agent.state import (
     AgentState,
-    InMemoryStateStore,
+    StateStore,
     create_state_for_turn,
     get_state_store,
     new_conversation_id,
@@ -94,6 +104,7 @@ def _handle_retry(
 def _execute_plan_until_pause(
     state: AgentState,
     budget: AgentBudget,
+    budget_baseline: BudgetBaseline,
     base_response: str,
     *,
     max_step_retries: int,
@@ -105,15 +116,21 @@ def _execute_plan_until_pause(
     step_messages: list[str] = []
     ask_message: str | None = None
     fail_message: str | None = None
+    turn_iterations = 0
 
     while True:
-        if budget.is_exceeded(state):
+        if budget.is_exceeded(
+            state,
+            turn_iterations=turn_iterations,
+            baseline=budget_baseline,
+        ):
             break
 
         step = select_current_step(state)
         if step is None:
             break
 
+        turn_iterations += 1
         message, _success = execute_step(state, step)
         step_messages.append(message)
         if state.pending_approval is not None:
@@ -183,7 +200,7 @@ def run_chat(
     trace_id: str,
     conversation_id: str | None = None,
     settings: Settings | None = None,
-    store: InMemoryStateStore | None = None,
+    store: StateStore | None = None,
     planner: Planner | None = None,
     stub_failures: dict[str, int] | None = None,
     stub_replan: list[str] | None = None,
@@ -212,6 +229,9 @@ def run_chat(
         )
     else:
         update_from_user_message(state, user_message=user_message, trace_id=trace_id)
+    # Per-turn marker set when this turn's reply lists flights (read by the API layer).
+    state.user_context.pop("last_reply_kind", None)
+    state.user_context.pop(CHOSEN_FLIGHT_KEY, None)
 
     if stub_failures:
         set_stub_failures(state, stub_failures)
@@ -223,9 +243,46 @@ def run_chat(
         set_stub_fail_evaluation(state, stub_fail_evaluation)
 
     metrics_snapshot = MetricsSnapshot(state)
+    budget_baseline = BudgetBaseline.from_state(state)
     turn_started_at = time.perf_counter()
 
-    if budget.is_exceeded(state):
+    def finish(state: AgentState, message: str, *, with_turn_cost: bool = False) -> tuple[AgentState, str]:
+        """Persist the turn, log metrics and cost, and return the reply."""
+        state.iteration_count += 1
+        resolved_store.save(state)
+        turn = log_turn_metrics(
+            _logger,
+            state=state,
+            snapshot=metrics_snapshot,
+            latency_ms=elapsed_ms(turn_started_at),
+            trace_id=trace_id,
+        )
+        if with_turn_cost:
+            log_cost_tracking(_logger, state=state, trace_id=trace_id, turn=turn)
+        else:
+            log_cost_tracking(_logger, state=state, trace_id=trace_id)
+        return state, message
+
+    def run_plan() -> str:
+        response = _execute_plan_until_pause(
+            state,
+            budget,
+            budget_baseline,
+            f"Pilot received: {user_message}",
+            max_step_retries=resolved_settings.max_step_retries,
+            max_replan_attempts=resolved_settings.max_replan_attempts,
+            planner=resolved_planner,
+            settings=resolved_settings,
+        )
+        if response == _DEFAULT_READY_MESSAGE:
+            idle_reply = handle_idle_conversation(state, slots)
+            if idle_reply is not None:
+                response = idle_reply
+            elif state.pending_approval is not None:
+                response = pending_approval_guidance(state)
+        return response
+
+    if budget.is_exceeded(state, turn_iterations=0, baseline=budget_baseline):
         state.iteration_count += 1
         resolved_store.save(state)
         return state, _BUDGET_EXCEEDED_MESSAGE
@@ -243,34 +300,42 @@ def run_chat(
             "nlu_failed",
             extra={"trace_id": trace_id, "event": "nlu_failed", "issue": str(exc)},
         )
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, _NLU_FAILURE_MESSAGE
+        return finish(state, _NLU_FAILURE_MESSAGE)
+
+    # Dialogue acts: picking a listed flight, questions about the list, cancel,
+    # start over, change dates/route. Understood by Claude, with rules as fallback.
+    outcome = handle_dialogue_act(state, slots)
+    if outcome.reply is not None:
+        state.pending_question = outcome.reply
+        return finish(state, outcome.reply)
+    if outcome.run_plan:
+        return finish(state, run_plan(), with_turn_cost=True)
+    if outcome.slot_updates:
+        slots = slots.model_copy(update=outcome.slot_updates)
+
+    if slots.dialogue_act == "change_mind" or (
+        slots.dialogue_act is None
+        and is_change_of_mind_intent(user_message)
+        and not slots.has_route
+        and not slots.travel_date
+        and parse_flight_number(user_message) is None
+    ):
+        # "I changed my mind / another flight" must never silently pick a flight.
+        release_flight_choice(state)
+        message = change_of_mind_message(state)
+        state.pending_question = message
+        return finish(state, message)
 
     if is_complaint_intent(user_message):
         reset_for_new_search(state)
         clear_travel_route(state)
         message = empathetic_recovery_message(state)
         state.pending_question = message
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, message
+        return finish(state, message)
+
+    if search_inputs_changed(state, slots):
+        # New date/route/passengers: the listed flights are stale, search again.
+        invalidate_results(state)
 
     prepare_route_update(state, slots)
 
@@ -278,79 +343,29 @@ def run_chat(
         apply_travel_slots(state, slots)
         message = clarification_message_for_slots(state, slots, settings=resolved_settings)
         state.pending_question = message
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, message
+        return finish(state, message)
 
-    if should_ask_for_travel_date(slots, user_message):
+    if not state.flight_search.date and should_ask_for_travel_date(slots, user_message):
         apply_travel_slots(state, slots)
         message = travel_date_prompt(state)
         state.pending_question = message
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, message
+        return finish(state, message)
 
     trip_details_reply = handle_travel_details_clarification(state, slots)
     if trip_details_reply is not None:
         apply_travel_slots(state, slots)
         state.pending_question = trip_details_reply
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, trip_details_reply
+        return finish(state, trip_details_reply)
 
     preferences_reply = handle_preferences_clarification(state, slots)
     if preferences_reply is not None:
         apply_travel_slots(state, slots)
         state.pending_question = preferences_reply
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, preferences_reply
+        return finish(state, preferences_reply)
 
     approval_reply = handle_turn_during_pending_approval(state, slots)
     if approval_reply is not None:
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, approval_reply
+        return finish(state, approval_reply)
 
     apply_travel_slots(state, slots)
     ensure_travel_defaults(state, slots, message=user_message)
@@ -364,17 +379,7 @@ def run_chat(
         )
         message = clarification_message_for_slots(state, slots, settings=resolved_settings)
         state.pending_question = message
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, message
+        return finish(state, message)
 
     if not state.plan.steps:
         idle_reply = handle_idle_conversation(state, slots)
@@ -384,45 +389,6 @@ def run_chat(
             settings=resolved_settings,
         )
         state.pending_question = message
-        state.iteration_count += 1
-        resolved_store.save(state)
-        log_turn_metrics(
-            _logger,
-            state=state,
-            snapshot=metrics_snapshot,
-            latency_ms=elapsed_ms(turn_started_at),
-            trace_id=trace_id,
-        )
-        log_cost_tracking(_logger, state=state, trace_id=trace_id)
-        return state, message
+        return finish(state, message)
 
-    response = _execute_plan_until_pause(
-        state,
-        budget,
-        f"Pilot received: {user_message}",
-        max_step_retries=resolved_settings.max_step_retries,
-        max_replan_attempts=resolved_settings.max_replan_attempts,
-        planner=resolved_planner,
-        settings=resolved_settings,
-    )
-
-    if response == _DEFAULT_READY_MESSAGE:
-        idle_reply = handle_idle_conversation(state, slots)
-        if idle_reply is not None:
-            response = idle_reply
-        elif state.pending_approval is not None:
-            response = pending_approval_guidance(state)
-
-    state.iteration_count += 1
-    resolved_store.save(state)
-
-    turn = log_turn_metrics(
-        _logger,
-        state=state,
-        snapshot=metrics_snapshot,
-        latency_ms=elapsed_ms(turn_started_at),
-        trace_id=trace_id,
-    )
-    log_cost_tracking(_logger, state=state, trace_id=trace_id, turn=turn)
-
-    return state, response
+    return finish(state, run_plan(), with_turn_cost=True)

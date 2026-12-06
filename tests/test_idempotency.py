@@ -34,7 +34,7 @@ def test_create_idempotent_returns_existing_booking(store: BookingStore) -> None
         flight_id="LH001",
         passenger="Ana Krasniqi",
         status=BookingStatus.PENDING,
-        created_at="2025-09-15T10:00:00+00:00",
+        created_at="2027-09-15T10:00:00+00:00",
     )
 
     created, was_created = store.create_idempotent(record, idempotency_key=key)

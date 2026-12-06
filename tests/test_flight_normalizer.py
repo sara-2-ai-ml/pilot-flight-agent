@@ -21,22 +21,22 @@ SAMPLE_SCHEDULE_PAYLOAD = {
                         "MarketingCarrier": {"AirlineID": "LH", "FlightNumber": "400"},
                         "Departure": {
                             "AirportCode": "TIA",
-                            "ScheduledTimeLocal": "2025-09-15T06:30",
+                            "ScheduledTimeLocal": "2027-09-15T06:30",
                         },
                         "Arrival": {
                             "AirportCode": "FRA",
-                            "ScheduledTimeLocal": "2025-09-15T08:45",
+                            "ScheduledTimeLocal": "2027-09-15T08:45",
                         },
                     },
                     {
                         "MarketingCarrier": {"AirlineID": "LH", "FlightNumber": "401"},
                         "Departure": {
                             "AirportCode": "TIA",
-                            "ScheduledTimeLocal": "2025-09-15T12:15",
+                            "ScheduledTimeLocal": "2027-09-15T12:15",
                         },
                         "Arrival": {
                             "AirportCode": "FRA",
-                            "ScheduledTimeLocal": "2025-09-15T14:30",
+                            "ScheduledTimeLocal": "2027-09-15T14:30",
                         },
                     },
                 ]
@@ -64,11 +64,11 @@ def test_normalize_schedule_response_handles_single_flight_object() -> None:
                     "MarketingCarrier": {"AirlineID": "LH", "FlightNumber": "500"},
                     "Departure": {
                         "AirportCode": "TIA",
-                        "ScheduledTimeLocal": "2025-09-15T18:00",
+                        "ScheduledTimeLocal": "2027-09-15T18:00",
                     },
                     "Arrival": {
                         "AirportCode": "FRA",
-                        "ScheduledTimeLocal": "2025-09-15T20:10",
+                        "ScheduledTimeLocal": "2027-09-15T20:10",
                     },
                 }
             }
@@ -88,11 +88,11 @@ SAMPLE_STATUS_PAYLOAD = {
                 "FlightNumber": "LH400",
                 "Departure": {
                     "AirportCode": "FRA",
-                    "ScheduledTimeLocal": "2025-09-15T10:00",
+                    "ScheduledTimeLocal": "2027-09-15T10:00",
                 },
                 "Arrival": {
                     "AirportCode": "JFK",
-                    "ScheduledTimeLocal": "2025-09-15T13:30",
+                    "ScheduledTimeLocal": "2027-09-15T13:30",
                 },
                 "FlightStatus": {"Definition": "On Time"},
             }
@@ -109,7 +109,7 @@ def test_normalize_flight_status_response_maps_status_model() -> None:
     assert status.origin == "FRA"
     assert status.destination == "JFK"
     assert status.status == "On Time"
-    assert status.date == "2025-09-15"
+    assert status.date == "2027-09-15"
 
 
 def test_normalize_lufthansa_payload_dispatches_schedule_payload() -> None:

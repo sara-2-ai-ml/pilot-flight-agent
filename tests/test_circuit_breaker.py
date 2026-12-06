@@ -83,12 +83,12 @@ def test_lufthansa_client_fails_fast_when_circuit_open() -> None:
 
     for _ in range(5):
         with pytest.raises(LufthansaApiError, match="request failed"):
-            client.get_schedules(origin="TIA", destination="FRA", from_date="2025-09-15")
+            client.get_schedules(origin="TIA", destination="FRA", from_date="2027-09-15")
 
     calls_before_open = request_count["count"]
 
     with pytest.raises(LufthansaApiError, match="circuit breaker is open"):
-        client.get_schedules(origin="TIA", destination="FRA", from_date="2025-09-15")
+        client.get_schedules(origin="TIA", destination="FRA", from_date="2027-09-15")
 
     assert request_count["count"] == calls_before_open
 
@@ -123,6 +123,40 @@ def test_lufthansa_client_does_not_trip_circuit_on_client_errors() -> None:
 
     for _ in range(3):
         with pytest.raises(LufthansaApiError, match="request failed"):
-            client.get_schedules(origin="TIA", destination="FRA", from_date="2025-09-15")
+            client.get_schedules(origin="TIA", destination="FRA", from_date="2027-09-15")
 
     assert breaker.is_open("lufthansa_api", policy=policy) is False
+
+
+def test_lufthansa_malformed_response_counts_toward_circuit() -> None:
+    breaker = get_circuit_breaker()
+    policy = CircuitBreakerPolicy(
+        enabled=True,
+        failure_threshold=1,
+        window_seconds=60.0,
+        open_seconds=30.0,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"access_token": "token", "expires_in": 3600})
+        return httpx.Response(200, content=b"not-json")
+
+    client = LufthansaClient(
+        settings=Settings(
+            flight_api_key="id",
+            flight_api_client_secret="secret",
+            retry_enabled=False,
+            circuit_breaker_enabled=True,
+            circuit_breaker_failure_threshold=1,
+        ),
+        http_client=httpx.Client(
+            base_url="https://api.lufthansa.com/v1",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+
+    with pytest.raises(LufthansaApiError, match="malformed JSON"):
+        client.get_schedules(origin="TIA", destination="FRA", from_date="2027-09-15")
+
+    assert breaker.is_open("lufthansa_api", policy=policy) is True

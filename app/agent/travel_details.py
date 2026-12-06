@@ -127,6 +127,15 @@ def parse_cabin_class(message: str) -> str | None:
 
 def is_explicit_travel_query(message: str, slots: TravelSlots) -> bool:
     """One-shot find/book messages with route and date skip Phase A prompts."""
+    lowered = message.lower()
+    route_is_in_current_message = bool(
+        parse_route(message)[0]
+        or re.search(r"\bfrom\s+.+?\s+to\s+", lowered)
+        or re.search(r"\bnga\s+.+?\s+(?:në|ne)\s+", lowered)
+    )
+    if not route_is_in_current_message:
+        return False
+
     origin = slots.origin
     destination = slots.destination
     travel_date = slots.travel_date
@@ -143,7 +152,6 @@ def is_explicit_travel_query(message: str, slots: TravelSlots) -> bool:
     if slots.intent == "book_flight":
         return True
 
-    lowered = message.lower()
     return re.search(r"\b(find|search)\b", lowered) is not None
 
 

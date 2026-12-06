@@ -62,7 +62,7 @@ def test_flight_service_raises_graceful_error_on_api_failure() -> None:
         flight_client=mock_client,
     )
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     with pytest.raises(FlightUnavailableError, match="couldn't retrieve live flight schedules"):
         service.search_flights(state)
@@ -88,7 +88,7 @@ class _ExplodingAdapter(ToolAdapter):
 def test_worker_execute_converts_raw_exception_to_graceful_result() -> None:
     worker = FlightWorker(adapter=_ExplodingAdapter())
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     result = worker.execute("search_flights", state)
 

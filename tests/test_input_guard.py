@@ -129,7 +129,7 @@ def test_chat_allows_normal_flight_request_after_injection_rules() -> None:
 
     response = client.post(
         "/chat",
-        json={"message": "Find flights TIA to FRA on 2025-09-15"},
+        json={"message": "Find flights TIA to FRA on 2027-09-15"},
     )
 
     assert response.status_code == 200

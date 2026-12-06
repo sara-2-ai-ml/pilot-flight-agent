@@ -70,7 +70,7 @@ def test_run_chat_returns_understandable_message_when_circuit_open(
 
     store = InMemoryStateStore()
     state, message = run_chat(
-        user_message="Find flights TIA to FRA on 2025-09-15",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace-circuit",
         conversation_id="conv-circuit",
         settings=settings,

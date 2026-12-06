@@ -28,7 +28,7 @@ def _queue_booking_approval(
     settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
 
     run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id=conversation_id,
         settings=settings,

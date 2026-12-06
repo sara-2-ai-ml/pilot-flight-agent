@@ -48,7 +48,7 @@ def test_record_tool_call_captures_step_and_trace_context() -> None:
 
 def test_execute_step_records_full_tool_history_entry() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
     assert step is not None
@@ -68,7 +68,7 @@ def test_tool_history_records_every_step_in_full_plan_run() -> None:
     store = InMemoryStateStore()
 
     state, _ = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
     )
@@ -81,7 +81,7 @@ def test_tool_history_records_every_step_in_full_plan_run() -> None:
 
 def test_tool_history_survives_agent_state_roundtrip() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
     assert step is not None

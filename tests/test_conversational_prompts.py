@@ -21,7 +21,7 @@ def _state(message: str, *, language: Language = Language.EN) -> AgentState:
 
 def test_is_natural_clarification_rejects_technical_examples() -> None:
     assert is_natural_clarification("Where would you like to go? (e.g. TIA to FRA)") is False
-    assert is_natural_clarification("When do you want to travel on 2025-09-15?") is False
+    assert is_natural_clarification("When do you want to travel on 2027-09-15?") is False
     assert is_natural_clarification("Where are you flying from?") is True
 
 

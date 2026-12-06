@@ -80,7 +80,7 @@ def test_run_chat_logs_cost_tracking(log_capture: io.StringIO) -> None:
     store = InMemoryStateStore()
 
     run_chat(
-        user_message="Find flights TIA to FRA on 2025-09-15",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace-cost-1",
         conversation_id="conv-cost",
         store=store,
@@ -110,7 +110,7 @@ def test_run_chat_cost_tracking_reflects_llm_usage(log_capture: io.StringIO) -> 
 
     store = InMemoryStateStore()
     run_chat(
-        user_message="Find flights TIA to FRA on 2025-09-15",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace-cost-llm",
         conversation_id="conv-cost-llm",
         store=store,
@@ -145,7 +145,7 @@ def test_chat_includes_cost_debug_when_debug_enabled(monkeypatch: pytest.MonkeyP
     app = create_app(get_settings())
     client = TestClient(app)
 
-    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2025-09-15"})
+    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2027-09-15"})
 
     assert response.status_code == 200
     body = response.json()

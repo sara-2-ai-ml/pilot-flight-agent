@@ -20,7 +20,7 @@ from tests.test_replanning import SearchOnlyMockPlanner
 
 def test_evaluate_step_result_returns_continue_for_success() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.current_intent = "book_flight"
     state.plan = build_default_flight_plan("Book flights")
     step = select_current_step(state)
@@ -39,7 +39,7 @@ def test_evaluate_step_result_returns_continue_for_success() -> None:
 
 def test_evaluate_step_result_returns_ask_user_after_search_only() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     state.current_intent = "search_flights"
     state.plan = build_search_only_plan("Find flights")
     step = select_current_step(state)
@@ -78,7 +78,7 @@ def test_evaluate_step_result_returns_retry_for_failure() -> None:
 
 def test_evaluate_step_result_returns_replan_when_stub_triggered() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
     assert step is not None
@@ -98,8 +98,8 @@ def test_evaluate_step_result_returns_replan_when_stub_triggered() -> None:
 
 def test_evaluate_step_result_returns_ask_user_for_cheapest_flight() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find the cheapest flight TIA to FRA"
-    state.plan = build_default_flight_plan("Find the cheapest flight TIA to FRA")
+    state.user_message = "Find the cheapest flight TIA to FRA on 2027-09-15"
+    state.plan = build_default_flight_plan("Find the cheapest flight TIA to FRA on 2027-09-15")
     step = select_current_step(state)
     assert step is not None
     execute_step_stub(state, step)
@@ -118,7 +118,7 @@ def test_evaluate_step_result_returns_ask_user_for_cheapest_flight() -> None:
 
 def test_evaluate_step_result_returns_ask_user_when_stub_triggered() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
     assert step is not None
@@ -137,7 +137,7 @@ def test_evaluate_step_result_returns_ask_user_when_stub_triggered() -> None:
 
 def test_evaluate_pricing_availability_ignores_non_search_steps() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find the cheapest flight TIA to FRA"
+    state.user_message = "Find the cheapest flight TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     select_step = state.plan.steps[1]
 
@@ -146,7 +146,7 @@ def test_evaluate_pricing_availability_ignores_non_search_steps() -> None:
 
 def test_evaluate_step_result_returns_fail_when_stub_triggered() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
     assert step is not None
@@ -166,7 +166,7 @@ def test_evaluate_step_result_returns_fail_when_stub_triggered() -> None:
 
 def test_evaluate_latest_tool_result_uses_last_tool_call() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.current_intent = "book_flight"
     state.plan = build_default_flight_plan("Book flights")
     step = select_current_step(state)
@@ -180,7 +180,7 @@ def test_evaluate_latest_tool_result_uses_last_tool_call() -> None:
 
 def test_evaluate_and_record_appends_reflection_history() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.current_intent = "book_flight"
     state.plan = build_default_flight_plan("Book flights")
     step = select_current_step(state)
@@ -196,7 +196,7 @@ def test_evaluate_and_record_appends_reflection_history() -> None:
 
 def test_evaluate_and_record_persists_replan_decision() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
     assert step is not None
@@ -212,8 +212,8 @@ def test_evaluate_and_record_persists_replan_decision() -> None:
 
 def test_evaluate_and_record_persists_ask_user_decision() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find the cheapest flight TIA to FRA"
-    state.plan = build_default_flight_plan("Find the cheapest flight TIA to FRA")
+    state.user_message = "Find the cheapest flight TIA to FRA on 2027-09-15"
+    state.plan = build_default_flight_plan("Find the cheapest flight TIA to FRA on 2027-09-15")
     step = select_current_step(state)
     assert step is not None
     execute_step_stub(state, step)
@@ -288,7 +288,7 @@ def test_continue_advances_through_all_plan_steps_in_one_turn() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
     )
@@ -310,7 +310,7 @@ def test_run_chat_reflection_replan_replaces_plan() -> None:
     planner = SearchOnlyMockPlanner()
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace-replan",
         store=store,
         planner=planner,
@@ -328,7 +328,7 @@ def test_run_chat_reflection_ask_user_pauses_execution() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Find the cheapest flight TIA to FRA",
+        user_message="Find the cheapest flight TIA to FRA on 2027-09-15",
         trace_id="trace-ask",
         store=store,
     )

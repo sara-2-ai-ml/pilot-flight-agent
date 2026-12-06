@@ -12,16 +12,16 @@ import { Header } from "./components/Header";
 import { Hero } from "./components/Hero";
 import { BookedConfirmation, MockCheckout, type MockCardForm } from "./components/MockCheckout";
 import { SeatPicker } from "./components/SeatPicker";
-import type { AppStep, BookingForm, ChatMessage, PendingApproval } from "./types";
+import type { AppStep, BookingForm, ChatMessage, PendingApproval, TripSummary } from "./types";
+import { airportCode } from "./lib/airports";
 import "./App.css";
 
 const EMPTY_FORM: BookingForm = {
-  departure: "TIA",
-  arrival: "FRA",
-  departureDate: "2025-09-15",
+  departure: "",
+  arrival: "",
+  departureDate: "",
   returnDate: "",
   passengers: "1",
-  email: "",
 };
 
 function nextId(): string {
@@ -42,16 +42,25 @@ export default function App() {
   const [bookedMessage, setBookedMessage] = useState<string | null>(null);
 
   const routeLabel = useMemo(() => {
-    const dep = form.departure.trim().toUpperCase() || "—";
-    const arr = form.arrival.trim().toUpperCase() || "—";
+    const route = pendingApproval?.route;
+    if (route) {
+      const place = (city: string | null | undefined, code: string) => (city ? `${city} (${code})` : code);
+      return `${place(route.origin_city, route.origin)} → ${place(route.destination_city, route.destination)}`;
+    }
+    const dep = form.departure.trim() || "—";
+    const arr = form.arrival.trim() || "—";
     return `${dep} → ${arr}`;
-  }, [form.arrival, form.departure]);
+  }, [form.arrival, form.departure, pendingApproval]);
 
-  const showChat = chatOpen && step === "chat";
+  // Keep the chat visible behind the seat picker so the user never lands back on the home page.
+  const showChat = chatOpen && (step === "chat" || step === "seats");
 
-  const pushMessage = useCallback((role: ChatMessage["role"], text: string) => {
-    setMessages((prev) => [...prev, { id: nextId(), role, text }]);
-  }, []);
+  const pushMessage = useCallback(
+    (role: ChatMessage["role"], text: string, extras?: Pick<ChatMessage, "flights" | "summary">) => {
+      setMessages((prev) => [...prev, { id: nextId(), role, text, ...extras }]);
+    },
+    [],
+  );
 
   const openCheckout = useCallback(() => {
     if (!pendingApproval) return;
@@ -61,13 +70,13 @@ export default function App() {
   }, [pendingApproval]);
 
   const sendUserMessage = useCallback(
-    async (userText: string) => {
+    async (userText: string, summary?: TripSummary) => {
       const trimmed = userText.trim();
       if (!trimmed || loading) return;
 
       setLoading(true);
       setError(null);
-      pushMessage("user", trimmed);
+      pushMessage("user", trimmed, summary ? { summary } : undefined);
       setStep("chat");
       setChatOpen(true);
 
@@ -81,9 +90,22 @@ export default function App() {
       try {
         const response = await postChat(trimmed, conversationId);
         setConversationId(response.conversation_id);
-        pushMessage("agent", response.message);
+        pushMessage(
+          "agent",
+          response.message,
+          response.flight_options ? { flights: response.flight_options } : undefined,
+        );
         if (response.pending_approval) {
           setPendingApproval(response.pending_approval);
+          const route = response.pending_approval.route;
+          setForm((prev) => ({
+            ...prev,
+            departure: route.origin_city ? `${route.origin_city} (${route.origin})` : route.origin,
+            arrival: route.destination_city
+              ? `${route.destination_city} (${route.destination})`
+              : route.destination,
+            departureDate: route.date || prev.departureDate,
+          }));
         } else {
           setPendingApproval(null);
         }
@@ -97,11 +119,38 @@ export default function App() {
   );
 
   const handleSearch = async () => {
+    const origin = airportCode(form.departure) ?? form.departure.trim().toUpperCase();
+    const destination = airportCode(form.arrival) ?? form.arrival.trim().toUpperCase();
+    const passengers = Number(form.passengers) || 1;
+
+    // Same trip as the one already in the chat? Just reopen the conversation —
+    // keep the results, the selected flight and any booking in progress.
+    const lastTrip = [...messages].reverse().find((message) => message.flights)?.flights;
+    const unchanged =
+      lastTrip &&
+      lastTrip.origin === origin &&
+      lastTrip.destination === destination &&
+      (lastTrip.date ?? "") === form.departureDate &&
+      (lastTrip.return_date ?? "") === (form.returnDate || "") &&
+      lastTrip.passengers === passengers;
+    if (unchanged) {
+      setError(null);
+      setStep("chat");
+      setChatOpen(true);
+      return;
+    }
+
     setPendingApproval(null);
     setSelectedSeat(null);
     setBookingId(null);
     setBookedMessage(null);
-    await sendUserMessage(buildSearchMessage(form));
+    await sendUserMessage(buildSearchMessage(form), {
+      origin,
+      destination,
+      departureDate: form.departureDate,
+      returnDate: form.returnDate || undefined,
+      passengers,
+    });
   };
 
   const handleBookWithSeat = () => {
@@ -157,7 +206,7 @@ export default function App() {
 
   return (
     <div className={`app-shell ${showChat ? "app-shell--chat" : ""}`}>
-      <img src="/istockphoto-1526986072-2048x2048.jpg" alt="" className="hero-bg" aria-hidden="true" />
+      <div className="hero-bg" aria-hidden="true" />
       <div className={`hero-scrim ${showChat ? "hero-scrim--chat" : ""}`} />
 
       {!showChat && (

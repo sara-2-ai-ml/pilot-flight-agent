@@ -31,7 +31,7 @@ Status key: **Accepted** — implemented and current.
 
 **Context:** Multi-turn chat needs session memory: plan progress, flight results, pending approval, tool history, and budget counters. Scattering this across request locals or worker globals makes HITL and evals unreliable.
 
-**Decision:** One `AgentState` Pydantic model per `conversation_id` holds all session data. HTTP handlers and `run_chat()` read/write through a `StateStore` interface. Production pilot uses `InMemoryStateStore`; the store is swappable without changing the loop.
+**Decision:** One `AgentState` Pydantic model per `conversation_id` holds all session data. HTTP handlers and `run_chat()` read/write through a `StateStore` interface. The application default is a SQLite store at `STATE_DB_PATH`, while `InMemoryStateStore` remains available for isolated tests and dependency injection.
 
 **Consequences:**
 
@@ -245,7 +245,7 @@ Status key: **Accepted** — implemented and current.
 
 | Topic | Rationale |
 |-------|-----------|
-| Redis / Postgres session store | In-memory store sufficient for pilot; ADR-002 keeps interface swappable |
+| Redis / Postgres session store | SQLite provides durable, shared single-host state; ADR-002 keeps the interface swappable if multi-host coordination is later required |
 | OAuth / user accounts | Single-tenant demo; rate limits use IP + conversation ID |
 | Autonomous WRITE after risk scoring | Explicit HITL chosen for trust and auditability (ADR-005) |
 | Multi-agent planner swarm | Single planner + workers meets scope and eval stability |

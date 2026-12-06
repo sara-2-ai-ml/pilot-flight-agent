@@ -81,19 +81,73 @@ def is_date_change_intent(message: str) -> bool:
     return any(_contains_hint(text, hint) for hint in _DATE_HINTS)
 
 
+_CHANGE_OF_MIND_HINTS = (
+    "changed my mind",
+    "changed mind",
+    "change my mind",
+    "another flight",
+    "different flight",
+    "other flight",
+    "something else",
+    "not this one",
+    "ndryshova mendje",
+    "kam ndryshuar mendje",
+    "fluturim tjeter",
+    "fluturim tjetër",
+    "tjeter fluturim",
+    "tjetër fluturim",
+)
+
+
+def is_change_of_mind_intent(message: str) -> bool:
+    text = _lowered(message)
+    return any(_contains_hint(text, hint) for hint in _CHANGE_OF_MIND_HINTS)
+
+
+def release_flight_choice(state: AgentState) -> None:
+    """Drop the chosen flight and any booking hold, but keep the search results on screen."""
+    if state.pending_approval is not None:
+        from app.agent.approval_flow import cancel_pending_approval
+
+        cancel_pending_approval(state)
+    state.booking = BookingState()
+    state.flight_search.selected_option_id = None
+    state.current_intent = "search_flights"
+
+
+def change_of_mind_message(state: AgentState) -> str:
+    has_results = bool(state.flight_search.results)
+    if state.language == Language.SQ:
+        if has_results:
+            return (
+                "S'ka problem — nuk është rezervuar asgjë. Zgjidhni një fluturim tjetër nga lista, "
+                "ose më thoni një rrugë apo datë të re."
+            )
+        return "S'ka problem — nuk është rezervuar asgjë. Ku dëshironi të fluturoni dhe kur?"
+    if has_results:
+        return (
+            "No problem — nothing has been booked. Pick a different flight from the list, "
+            "or tell me a new route or dates."
+        )
+    return "No problem — nothing has been booked. Where would you like to fly, and when?"
+
+
 def is_complaint_intent(message: str) -> bool:
     text = _lowered(message)
     return any(_contains_hint(text, hint) for hint in _COMPLAINT_HINTS)
 
 
 def should_ask_for_travel_date(slots: TravelSlots, message: str) -> bool:
-    """Ask for a date before booking when the user wants to book but gave no date."""
+    """Ask for a date before searching or booking when the user gave a route but no date.
+
+    Never silently assume "today": a search without a date would show flights the
+    traveller did not ask for.
+    """
     if not slots.has_route or slots.travel_date:
         return False
-    if slots.intent == "book_flight":
-        return True
-    lowered = _lowered(message)
-    return "book" in lowered or "rezervo" in lowered
+    if slots.intent == "flight_status":
+        return False
+    return True
 
 
 def travel_date_prompt(state: AgentState) -> str:

@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from app.agent.state import AgentState
 from app.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.core.tracing import trace_span
 from app.models.planning import Plan, PlanStatus, PlanStep, Worker
 from app.tools.flight_service import parse_flight_number, parse_route
@@ -30,15 +31,17 @@ Schema:
 }
 
 Rules:
-- action MUST be exactly one of: search_flights, validate_options, create_booking
+- action MUST be exactly one of: search_flights, validate_options, get_flight_status, create_booking
 - NEVER use natural-language descriptions as action values
-- Use worker "flight" for search_flights and validate_options
+- Use worker "flight" for search_flights, validate_options, and get_flight_status
 - Use worker "booking" for create_booking
 - If the user only greets or did not provide origin and destination, return:
   {"goal":"Clarify travel request","steps":[]}
 - Step ids must be unique
 - depends_on must reference earlier step ids
 - Prefer plans with 1-4 steps
+- For a flight-status request, return ONLY:
+  {"goal":"...","steps":[{"id":"status","worker":"flight","action":"get_flight_status","depends_on":[]}]}
 - If the user says "find", "search", or "show flights" WITHOUT asking to book, return ONLY:
   {"goal":"...","steps":[{"id":"search","worker":"flight","action":"search_flights","depends_on":[]}]}
 - Include validate_options and create_booking ONLY when the user explicitly asks to book or reserve
@@ -47,6 +50,10 @@ Rules:
 
 class PlanningError(Exception):
     """Raised when a planner cannot produce a valid plan."""
+
+
+class PlannerUnavailableError(PlanningError):
+    """The LLM planner could not be reached (network, auth, quota, model, or server error)."""
 
 
 class Planner(Protocol):
@@ -81,6 +88,14 @@ def build_search_only_plan(goal: str) -> Plan:
     return Plan(
         goal=goal,
         steps=[PlanStep(id="search", worker=Worker.FLIGHT, action="search_flights")],
+    )
+
+
+def build_flight_status_plan(goal: str) -> Plan:
+    """Fetch operational status without requiring a route or booking flow."""
+    return Plan(
+        goal=goal,
+        steps=[PlanStep(id="status", worker=Worker.FLIGHT, action="get_flight_status")],
     )
 
 
@@ -197,6 +212,10 @@ def _should_skip_new_plan(state: AgentState) -> bool:
 
 def _user_selecting_flight(state: AgentState) -> bool:
     """Return True when the user is choosing from existing search results."""
+    from app.agent.dialogue import CHOSEN_FLIGHT_KEY
+
+    if state.user_context.get(CHOSEN_FLIGHT_KEY):
+        return True
     if parse_flight_number(state.user_message):
         return True
 
@@ -230,6 +249,8 @@ def _is_schedule_follow_up(state: AgentState) -> bool:
 
 def build_plan_for_state(state: AgentState, goal: str) -> Plan:
     """Pick a plan shape based on intent and whether search results already exist."""
+    if state.current_intent == "flight_status":
+        return build_flight_status_plan(goal)
     origin = state.flight_search.origin
     destination = state.flight_search.destination
     if not origin or not destination:
@@ -249,16 +270,27 @@ def build_plan_for_state(state: AgentState, goal: str) -> Plan:
 
 
 def extract_json_object(text: str) -> dict[str, Any]:
-    """Parse a JSON object from raw LLM output."""
+    """Parse a JSON object from raw LLM output.
+
+    LLMs sometimes wrap the object in prose or a fenced code block
+    ("Here is the plan: ```json {...} ```"), so fall back to decoding the
+    first JSON object found in the text.
+    """
     stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = re.sub(r"^```(?:json)?\s*", "", stripped)
-        stripped = re.sub(r"\s*```$", "", stripped)
+    fenced = re.search(r"```(?:json)?\s*(.*?)\s*```", stripped, flags=re.DOTALL)
+    if fenced:
+        stripped = fenced.group(1).strip()
 
     try:
         payload = json.loads(stripped)
-    except json.JSONDecodeError as exc:
-        raise PlanningError("Planner returned invalid JSON.") from exc
+    except json.JSONDecodeError:
+        start = stripped.find("{")
+        if start == -1:
+            raise PlanningError("Planner returned invalid JSON.") from None
+        try:
+            payload, _end = json.JSONDecoder().raw_decode(stripped[start:])
+        except json.JSONDecodeError as exc:
+            raise PlanningError("Planner returned invalid JSON.") from exc
 
     if not isinstance(payload, dict):
         raise PlanningError("Planner JSON must be an object.")
@@ -339,6 +371,8 @@ class LlmPlanner:
             raise PlanningError(
                 f"LLM planner timed out after {self._settings.external_llm_timeout_seconds} seconds.",
             ) from exc
+        except anthropic.APIError as exc:
+            raise PlannerUnavailableError(f"LLM planner request failed: {type(exc).__name__}") from exc
 
         text_blocks = [block.text for block in response.content if block.type == "text"]
         if not text_blocks:
@@ -404,6 +438,9 @@ def expand_route_plan_to_booking(state: AgentState, plan: Plan) -> Plan:
 
 def coerce_plan_for_intent(state: AgentState, plan: Plan) -> Plan:
     """Normalize LLM plans so search requests never auto-select or auto-book."""
+    if state.current_intent == "flight_status":
+        goal = (plan.goal or state.user_message).strip() or "Check flight status"
+        return build_flight_status_plan(goal)
     if user_wants_booking(state) or _user_selecting_flight(state):
         actions = {step.action for step in plan.steps}
         goal = (plan.goal or state.user_message).strip() or "Book flight"
@@ -450,11 +487,21 @@ def ensure_plan(
     resolved_settings = settings or get_settings()
     resolved_planner = planner or get_planner(settings=resolved_settings)
     with trace_span("create_plan", kind="plan", goal=state.user_message):
-        plan = resolved_planner.create_plan(state)
+        try:
+            plan = resolved_planner.create_plan(state)
+        except PlanningError as exc:
+            if not isinstance(resolved_planner, LlmPlanner):
+                raise
+            # Graceful degradation: fall back to the rule-based planner when the LLM is
+            # unreachable or returns an unusable plan.
+            get_logger("planning").warning(
+                "planner_llm_unavailable_fallback",
+                extra={"event": "planner_llm_unavailable_fallback", "issue": str(exc)},
+            )
+            plan = MockPlanner().create_plan(state)
         plan = expand_route_plan_to_booking(state, plan)
         plan = coerce_plan_for_intent(state, plan)
     assign_plan_to_state(state, plan)
 
     if isinstance(resolved_planner, LlmPlanner):
         state.llm_call_count += 1
-

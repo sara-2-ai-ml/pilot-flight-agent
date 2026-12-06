@@ -18,6 +18,10 @@ class ChatResponse(BaseModel):
     conversation_id: str
     message: str
     pending_approval: dict[str, object] | None = None
+    flight_options: dict[str, object] | None = Field(
+        default=None,
+        description="Structured search results (outbound/return) when the reply lists flights",
+    )
     debug: dict[str, object] | None = Field(
         default=None,
         description="Optional diagnostics when DEBUG=true (includes LLM cost counters)",

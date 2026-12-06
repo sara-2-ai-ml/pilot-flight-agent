@@ -2,14 +2,14 @@ import { Plane } from "lucide-react";
 
 const SUGGESTIONS = [
   {
-    id: "tia-fra",
-    label: "Find flights TIA to FRA",
-    message: "Find flights TIA to FRA on 2025-09-15",
+    id: "tirana-berlin",
+    label: "Tirana to Berlin for two",
+    message: "I want to fly from Tirana to Berlin on October 17 for 2 passengers",
   },
   {
     id: "weekend-sep",
-    label: "Cheapest weekend flights in September",
-    message: "Find the cheapest weekend flights in September from Tirana to Europe",
+    label: "Plan a weekend escape",
+    message: "Help me find a weekend flight from Tirana to somewhere in Europe",
   },
   {
     id: "book-now",

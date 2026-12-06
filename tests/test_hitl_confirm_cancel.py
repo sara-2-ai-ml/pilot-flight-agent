@@ -13,7 +13,7 @@ from app.agent.approval_flow import (
     run_confirm_approval,
 )
 from app.agent.loop import run_chat
-from app.agent.state import AgentState, InMemoryStateStore, get_state_store
+from app.agent.state import AgentState, InMemoryStateStore, SQLiteStateStore, get_state_store
 from app.config import Settings
 from app.main import app
 from app.models.booking import BookingStatus
@@ -33,7 +33,7 @@ def _queue_booking_approval(
     conversation_id = "conv-approval-1"
 
     run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id=conversation_id,
         settings=settings,
@@ -184,3 +184,31 @@ def test_run_cancel_approval_persists_state(tmp_path) -> None:
     assert persisted.pending_approval is None
     assert persisted.plan.steps[2].status == StepStatus.SKIPPED
     assert persisted.plan.status == PlanStatus.COMPLETED
+
+
+def test_pending_approval_survives_sqlite_store_reinstantiation(tmp_path) -> None:
+    state_db_path = tmp_path / "conversations.db"
+    booking_db_path = tmp_path / "bookings.db"
+    first_store = SQLiteStateStore(str(state_db_path))
+    settings = Settings(
+        flight_api_use_mock=True,
+        booking_db_path=str(booking_db_path),
+        state_db_path=str(state_db_path),
+    )
+    conversation_id = "persistent-approval"
+
+    run_chat(
+        user_message="Book flights TIA to FRA on 2027-09-15",
+        trace_id="trace1",
+        conversation_id=conversation_id,
+        settings=settings,
+        store=first_store,
+    )
+
+    restored = SQLiteStateStore(str(state_db_path)).get(conversation_id)
+
+    assert restored is not None
+    assert restored.pending_approval is not None
+    assert restored.pending_approval["action"] == "create_booking"
+    assert restored.flight_search.selected_option_id == "LH001"
+    assert restored.booking.booking_id is None

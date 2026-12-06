@@ -67,7 +67,11 @@ def requires_approval(tool_name: str) -> bool:
 def get_worker_action_permission(*, worker: Worker, action: str) -> ToolPermission:
     """Resolve permission for a coordinator worker action."""
     normalized = normalize_tool_name(action)
-    if worker == Worker.FLIGHT and normalized not in {"search_flights", "validate_options"}:
+    if worker == Worker.FLIGHT and normalized not in {
+        "search_flights",
+        "validate_options",
+        "get_flight_status",
+    }:
         raise UnknownToolError(f"Unsupported flight worker action '{action}'.")
     if worker == Worker.BOOKING and normalized != "create_booking":
         raise UnknownToolError(f"Unsupported booking worker action '{action}'.")

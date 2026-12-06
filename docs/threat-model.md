@@ -24,7 +24,7 @@ For guard implementation detail, see [guardrails.md](guardrails.md). For design 
 | Pending approval payloads | High | `AgentState.pending_approval` |
 | Booking records | High | SQLite (`data/bookings.db`) |
 | API secrets (Anthropic, Lufthansa) | Critical | Environment, process memory |
-| Conversation / session state | Medium | In-memory `StateStore` |
+| Conversation / session state | Medium | Dedicated SQLite `StateStore` |
 | Tool and reflection history | Low–Medium | `AgentState` (audit/debug) |
 | Internal paths, stack traces | Low (info disclosure) | Errors, logs |
 
@@ -285,7 +285,7 @@ If moving beyond demo scope:
 
 1. Add authentication and bind `conversation_id` to authenticated subject.
 2. Sign approval payloads or use one-time confirm tokens.
-3. Replace in-memory store with Redis/Postgres and TTL.
+3. Add retention/TTL policy and move to Redis/Postgres if multi-host deployment is required.
 4. Deploy WAF / bot management in front of `/chat`.
 5. Run periodic dependency and secret scanning; restrict MCP subprocess env.
 6. Expand PII rules (names, document numbers) per compliance needs.

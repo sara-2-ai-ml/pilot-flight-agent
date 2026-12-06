@@ -92,7 +92,7 @@ def test_execute_step_log_contains_step_and_latency(log_capture: io.StringIO) ->
 
 def test_chat_request_logs_trace_id_step_and_latency(log_capture: io.StringIO) -> None:
     client = TestClient(app)
-    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2025-09-15"})
+    response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2027-09-15"})
 
     assert response.status_code == 200
     trace_id = response.headers["X-Trace-Id"]

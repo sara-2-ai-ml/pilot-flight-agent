@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.agent.coordinator import execute_approved_step
-from app.agent.state import AgentState, InMemoryStateStore, get_state_store
+from app.agent.state import AgentState, StateStore, get_state_store
 from app.agent.tool_history import record_tool_call
 from app.config import Settings, get_settings
 from app.guardrails.approval import APPROVAL_CANCELLED_STATUS
@@ -112,7 +112,7 @@ def run_confirm_approval(
     conversation_id: str,
     trace_id: str,
     settings: Settings | None = None,
-    store: InMemoryStateStore | None = None,
+    store: StateStore | None = None,
 ) -> tuple[AgentState, str, bool]:
     """Load session state, confirm pending approval, and persist."""
     resolved_store = store or get_state_store()
@@ -130,7 +130,7 @@ def run_cancel_approval(
     *,
     conversation_id: str,
     trace_id: str,
-    store: InMemoryStateStore | None = None,
+    store: StateStore | None = None,
 ) -> tuple[AgentState, str, bool]:
     """Load session state, cancel pending approval, and persist."""
     resolved_store = store or get_state_store()

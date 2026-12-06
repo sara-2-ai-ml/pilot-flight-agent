@@ -29,7 +29,7 @@ def test_write_worker_actions_do_not_execute_directly() -> None:
 
 def test_execute_step_runs_search_flights_without_pending_approval() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
 
@@ -46,7 +46,7 @@ def test_execute_step_runs_search_flights_without_pending_approval() -> None:
 
 def test_read_tools_run_even_when_pending_approval_is_set() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     state.pending_approval = {
         "action": "create_booking",
@@ -94,7 +94,7 @@ def test_run_chat_full_plan_sets_pending_approval_after_read_steps() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id="conv-hitl-read-1",
         store=store,

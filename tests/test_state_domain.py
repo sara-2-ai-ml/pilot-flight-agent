@@ -12,7 +12,7 @@ def test_run_chat_populates_flight_search_results_after_full_plan() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id="conv-domain-1",
         store=store,
@@ -22,7 +22,7 @@ def test_run_chat_populates_flight_search_results_after_full_plan() -> None:
     assert "Found 3 mock flights from TIA to FRA" in message
     assert state.flight_search.origin == "TIA"
     assert state.flight_search.destination == "FRA"
-    assert state.flight_search.date == "2025-09-15"
+    assert state.flight_search.date == "2027-09-15"
     assert len(state.flight_search.results) == 3
     assert all(isinstance(option, FlightOption) for option in state.flight_search.results)
     assert state.flight_search.selected_option_id == "LH001"
@@ -32,7 +32,7 @@ def test_run_chat_populates_booking_state_after_full_plan() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id="conv-domain-2",
         store=store,
@@ -49,7 +49,7 @@ def test_persisted_state_keeps_flight_search_and_booking() -> None:
     store = InMemoryStateStore()
 
     state, _ = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id="conv-domain-3",
         store=store,
@@ -75,16 +75,16 @@ def test_agent_state_round_trips_flight_search_and_booking() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "FRA"
-    state.flight_search.date = "2025-09-15"
+    state.flight_search.date = "2027-09-15"
     state.flight_search.results = mock_flight_options(
         origin="TIA",
         destination="FRA",
-        travel_date="2025-09-15",
+        travel_date="2027-09-15",
     )
     state.flight_search.selected_option_id = "LH001"
     state.flight_search.last_status = FlightStatusInfo(
         flight_number="LH400",
-        date="2025-09-15",
+        date="2027-09-15",
         origin="FRA",
         destination="JFK",
         status="On Time",
@@ -111,7 +111,7 @@ def test_chat_endpoint_persists_domain_state_in_store() -> None:
     response = client.post(
         "/chat",
         json={
-            "message": "Book flights TIA to FRA on 2025-09-15",
+            "message": "Book flights TIA to FRA on 2027-09-15",
             "conversation_id": conversation_id,
         },
     )

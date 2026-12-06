@@ -24,12 +24,12 @@ def test_parse_route_extracts_iata_codes() -> None:
 
 
 def test_parse_travel_date_extracts_iso_date() -> None:
-    assert parse_travel_date("Find flights TIA to FRA on 2025-09-15") == "2025-09-15"
+    assert parse_travel_date("Find flights TIA to FRA on 2027-09-15") == "2027-09-15"
 
 
 def test_search_flights_populates_state_with_mock_results() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     service = FlightSearchService(settings=Settings(flight_api_use_mock=True))
 
     result = service.search_flights(state)
@@ -38,7 +38,7 @@ def test_search_flights_populates_state_with_mock_results() -> None:
     assert "Found 3 mock flights from TIA to FRA" in result.message
     assert state.flight_search.origin == "TIA"
     assert state.flight_search.destination == "FRA"
-    assert state.flight_search.date == "2025-09-15"
+    assert state.flight_search.date == "2027-09-15"
     assert len(state.flight_search.results) == 3
     assert state.flight_search.results[0].id == "LH001"
 
@@ -61,7 +61,7 @@ def test_validate_options_selects_first_result() -> None:
     state.flight_search.results = mock_flight_options(
         origin="TIA",
         destination="FRA",
-        travel_date="2025-09-15",
+        travel_date="2027-09-15",
     )
     service = FlightSearchService()
 
@@ -84,7 +84,7 @@ def test_validate_options_fails_without_results() -> None:
 def test_parse_flight_number_extracts_carrier_and_number() -> None:
     assert parse_flight_number("Status for flight LH400 tomorrow") == "LH400"
     assert parse_flight_number("What about LH 400?") == "LH400"
-    assert parse_flight_number("Find flights TIA to FRA on 2025-09-15") is None
+    assert parse_flight_number("Find flights TIA to FRA on 2027-09-15") is None
 
 
 def test_get_flight_status_returns_mock_status() -> None:
@@ -93,7 +93,7 @@ def test_get_flight_status_returns_mock_status() -> None:
 
     result = service.get_flight_status(
         flight_number="LH400",
-        travel_date="2025-09-15",
+        travel_date="2027-09-15",
         state=state,
     )
 
@@ -113,13 +113,13 @@ def test_get_flight_status_uses_live_client_when_mock_disabled() -> None:
         flight_client=mock_client,
     )
 
-    result = service.get_flight_status(flight_number="lh400", travel_date="2025-09-15")
+    result = service.get_flight_status(flight_number="lh400", travel_date="2027-09-15")
 
     assert result.success is True
-    assert "Live status for LH400 on 2025-09-15: On Time." in result.message
+    assert "Live status for LH400 on 2027-09-15: On Time." in result.message
     mock_client.get_flight_status.assert_called_once_with(
         flight_number="LH400",
-        date="2025-09-15",
+        date="2027-09-15",
     )
 
 
@@ -132,7 +132,7 @@ def test_get_flight_status_live_handles_api_errors() -> None:
     )
 
     with pytest.raises(FlightUnavailableError, match="couldn't retrieve live flight status"):
-        service.get_flight_status(flight_number="LH400", travel_date="2025-09-15")
+        service.get_flight_status(flight_number="LH400", travel_date="2027-09-15")
 
 
 def test_get_flight_status_live_fails_when_status_missing() -> None:
@@ -143,7 +143,7 @@ def test_get_flight_status_live_fails_when_status_missing() -> None:
         flight_client=mock_client,
     )
 
-    result = service.get_flight_status(flight_number="LH400", travel_date="2025-09-15")
+    result = service.get_flight_status(flight_number="LH400", travel_date="2027-09-15")
 
     assert result.success is False
     assert "No status found for flight LH400" in result.message
@@ -157,7 +157,7 @@ def test_normalize_travel_date_defaults_to_iso_today() -> None:
 
 def test_search_flights_uses_live_client_when_mock_disabled() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     mock_client = MagicMock()
     mock_client.search_schedules.return_value = normalize_schedule_payload(SAMPLE_SCHEDULE_PAYLOAD)
     service = FlightSearchService(
@@ -174,14 +174,14 @@ def test_search_flights_uses_live_client_when_mock_disabled() -> None:
     mock_client.search_schedules.assert_called_once_with(
         origin="TIA",
         destination="FRA",
-        from_date="2025-09-15",
+        from_date="2027-09-15",
         direct_flights=True,
     )
 
 
 def test_search_flights_live_handles_api_errors() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     mock_client = MagicMock()
     mock_client.search_schedules.side_effect = FlightApiError("request failed")
     service = FlightSearchService(
@@ -195,7 +195,7 @@ def test_search_flights_live_handles_api_errors() -> None:
 
 def test_search_flights_live_fails_when_no_flights_found() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     mock_client = MagicMock()
     mock_client.search_schedules.return_value = []
     service = FlightSearchService(

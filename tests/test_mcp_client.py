@@ -5,6 +5,7 @@ import json
 import pytest
 
 from app.agent.state import AgentState
+from app.agent.workers.flight_worker import FlightWorker
 from app.config import Settings
 from app.mcp.client import InProcessMcpClient, RemoteMcpClient, create_mcp_client
 from app.mcp.result_parsing import extract_tool_result
@@ -80,7 +81,7 @@ def test_remote_mcp_client_runs_worker_search_flow(tmp_path) -> None:
     client = RemoteMcpClient(settings=settings)
     adapter = McpToolAdapter(settings=settings, mcp_client=client)
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     search = adapter.search_flights(state)
     validate = adapter.validate_options(state)
@@ -95,6 +96,23 @@ def test_remote_mcp_client_runs_worker_search_flow(tmp_path) -> None:
     assert BookingStore(str(db_path)).get(state.booking.booking_id) is not None
 
 
+def test_remote_mcp_client_runs_flight_status_flow() -> None:
+    settings = Settings(flight_api_use_mock=True, mcp_use_inprocess=False)
+    adapter = McpToolAdapter(
+        settings=settings,
+        mcp_client=RemoteMcpClient(settings=settings),
+    )
+    state = AgentState.new(conversation_id="status", trace_id="trace")
+    state.user_message = "What is the status of LH400 on 2027-09-15?"
+
+    result = adapter.get_flight_status(state)
+
+    assert result.success is True
+    assert state.flight_search.last_status is not None
+    assert state.flight_search.last_status.flight_number == "LH400"
+    assert state.flight_search.last_status.status == "On Time"
+
+
 def test_inprocess_client_still_available_for_tests(tmp_path) -> None:
     store = BookingStore(str(tmp_path / "bookings.db"))
     settings = Settings(flight_api_use_mock=True)
@@ -104,9 +122,41 @@ def test_inprocess_client_still_available_for_tests(tmp_path) -> None:
     )
     client = InProcessMcpClient(direct_adapter=direct)
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
 
     result = client.call_tool("search_flights", state=state)
 
     assert result.success is True
     assert len(state.flight_search.results) == 3
+
+
+def test_direct_and_remote_mcp_both_fail_safely_without_live_credentials(tmp_path) -> None:
+    settings = Settings(
+        flight_api_use_mock=False,
+        flight_api_key=None,
+        flight_api_client_secret=None,
+        retry_enabled=False,
+        booking_db_path=str(tmp_path / "bookings.db"),
+        mcp_use_inprocess=False,
+    )
+    direct_worker = FlightWorker(adapter=DirectToolAdapter(settings=settings))
+    remote_worker = FlightWorker(
+        adapter=McpToolAdapter(
+            settings=settings,
+            mcp_client=RemoteMcpClient(settings=settings),
+        ),
+    )
+    direct_state = AgentState.new(conversation_id="direct-failure", trace_id="trace-direct")
+    direct_state.user_message = "Find flights TIA to FRA on 2027-09-15"
+    remote_state = AgentState.new(conversation_id="mcp-failure", trace_id="trace-mcp")
+    remote_state.user_message = direct_state.user_message
+
+    direct_result = direct_worker.execute("search_flights", direct_state)
+    remote_result = remote_worker.execute("search_flights", remote_state)
+
+    assert direct_result.success is False
+    assert remote_result.success is False
+    assert direct_state.flight_search.results == []
+    assert remote_state.flight_search.results == []
+    assert "mock" not in direct_result.message.lower()
+    assert "mock" not in remote_result.message.lower()

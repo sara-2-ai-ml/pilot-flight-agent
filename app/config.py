@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     # Booking store (Phase 5)
     booking_db_path: str = "data/bookings.db"
 
+    # Conversation state store
+    state_db_path: str = "data/conversations.db"
+
     # Input guardrails (Phase 8)
     min_user_message_length: int = Field(default=1, ge=1)
     max_user_message_length: int = Field(default=2_000, ge=1)

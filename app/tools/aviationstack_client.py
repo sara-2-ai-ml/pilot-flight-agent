@@ -29,6 +29,7 @@ T = TypeVar("T")
 
 _JSON_HEADERS = {"Accept": "application/json"}
 _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_MALFORMED_RESPONSE_CODE = "malformed_response"
 _AVIATIONSTACK_CIRCUIT = "aviationstack_api"
 _logger = get_logger("tools.aviationstack")
 
@@ -53,7 +54,10 @@ def is_aviationstack_retryable_error(exc: BaseException) -> bool:
     if isinstance(exc, httpx.TransportError):
         return True
     if isinstance(exc, AviationStackApiError):
-        return exc.status_code in _RETRYABLE_STATUS_CODES
+        return (
+            exc.status_code in _RETRYABLE_STATUS_CODES
+            or exc.code == _MALFORMED_RESPONSE_CODE
+        )
     return False
 
 
@@ -184,14 +188,33 @@ class AviationStackClient:
                     status_code=response.status_code,
                 )
 
-            payload = response.json()
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise AviationStackApiError(
+                    "AviationStack API returned malformed JSON.",
+                    code=_MALFORMED_RESPONSE_CODE,
+                ) from exc
             if not isinstance(payload, dict):
-                raise AviationStackApiError("AviationStack API returned unexpected payload.")
+                raise AviationStackApiError(
+                    "AviationStack API returned unexpected payload.",
+                    code=_MALFORMED_RESPONSE_CODE,
+                )
 
             error = payload.get("error")
             if isinstance(error, dict):
                 message = error.get("message") or error.get("info") or "AviationStack API error."
                 raise AviationStackApiError(str(message), code=str(error.get("code") or ""))
+
+            if (
+                "data" not in payload
+                or not isinstance(payload["data"], list)
+                or not all(isinstance(entry, dict) for entry in payload["data"])
+            ):
+                raise AviationStackApiError(
+                    "AviationStack API returned unexpected payload.",
+                    code=_MALFORMED_RESPONSE_CODE,
+                )
 
             return payload
 

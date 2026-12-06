@@ -19,7 +19,7 @@ def test_build_create_booking_approval_includes_flight_context() -> None:
     state.flight_search.selected_option_id = "LH001"
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "FRA"
-    state.flight_search.date = "2025-09-15"
+    state.flight_search.date = "2027-09-15"
     step = build_default_flight_plan("Book").steps[2]
 
     payload = build_create_booking_approval(state, step)
@@ -40,7 +40,7 @@ def test_execute_step_queues_create_booking_without_calling_worker() -> None:
     state.flight_search.selected_option_id = "LH001"
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "FRA"
-    state.flight_search.date = "2025-09-15"
+    state.flight_search.date = "2027-09-15"
     step = select_current_step(state)
     assert step is not None
 
@@ -71,7 +71,7 @@ def test_run_chat_queues_booking_without_sqlite_write(tmp_path) -> None:
     settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id="conv-hitl-write-1",
         settings=settings,
@@ -94,7 +94,7 @@ def test_run_chat_leaves_plan_in_progress_until_booking_confirmed() -> None:
     store = InMemoryStateStore()
 
     state, _ = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id="conv-hitl-write-2",
         store=store,

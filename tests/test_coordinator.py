@@ -46,7 +46,7 @@ def test_select_current_step_returns_none_when_plan_is_empty() -> None:
 
 def test_execute_step_marks_step_completed() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
 
@@ -63,7 +63,7 @@ def test_execute_step_marks_step_completed() -> None:
 
 def test_execute_step_stub_alias_delegates_to_execute_step() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
 
@@ -109,7 +109,7 @@ def test_execute_step_queues_booking_for_approval_instead_of_worker() -> None:
     state.flight_search.selected_option_id = "LH001"
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "FRA"
-    state.flight_search.date = "2025-09-15"
+    state.flight_search.date = "2027-09-15"
     step = select_current_step(state)
     assert step is not None
     assert step.worker == Worker.BOOKING

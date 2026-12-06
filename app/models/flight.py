@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from app.core import clock
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -124,7 +125,7 @@ class FlightStatusInfo(BaseModel):
         travel_date = (
             scheduled_departure.split("T", maxsplit=1)[0]
             if scheduled_departure
-            else date.today().isoformat()
+            else clock.today().isoformat()
         )
 
         return cls(
@@ -155,7 +156,7 @@ class FlightStatusInfo(BaseModel):
         travel_date = flight.get("flight_date") or (
             scheduled_departure.split("T", maxsplit=1)[0]
             if scheduled_departure
-            else date.today().isoformat()
+            else clock.today().isoformat()
         )
         status_text = _format_aviationstack_status(flight.get("flight_status"))
 

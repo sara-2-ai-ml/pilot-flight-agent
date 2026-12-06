@@ -28,5 +28,8 @@ class McpToolAdapter:
     def validate_options(self, state: AgentState) -> WorkerResult:
         return self._mcp_client.call_tool("validate_options", state=state)
 
+    def get_flight_status(self, state: AgentState) -> WorkerResult:
+        return self._mcp_client.call_tool("get_flight_status", state=state)
+
     def create_booking(self, state: AgentState) -> WorkerResult:
         return self._mcp_client.call_tool("create_booking", state=state)

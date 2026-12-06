@@ -18,7 +18,10 @@ def test_get_settings_is_cached() -> None:
     assert get_settings() is get_settings()
 
 
-def test_dotenv_overrides_shell_nlu_use_mock(monkeypatch) -> None:
+def test_dotenv_overrides_shell_nlu_use_mock(monkeypatch, tmp_path) -> None:
+    # Hermetic: use a throwaway .env instead of the developer's real one.
+    (tmp_path / ".env").write_text("NLU_USE_MOCK=false\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setenv("NLU_USE_MOCK", "true")
     get_settings.cache_clear()

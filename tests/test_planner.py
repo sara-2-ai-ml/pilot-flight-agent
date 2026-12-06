@@ -4,6 +4,7 @@ from app.agent.planning import (
     MockPlanner,
     assign_plan_to_state,
     build_default_flight_plan,
+    build_flight_status_plan,
     build_search_only_plan,
     coerce_plan_for_intent,
     ensure_plan,
@@ -43,6 +44,17 @@ def test_mock_planner_returns_booking_plan_for_book_requests() -> None:
     plan = planner.create_plan(state)
 
     assert [step.id for step in plan.steps] == ["search", "select", "booking"]
+
+
+def test_mock_planner_returns_one_step_flight_status_plan() -> None:
+    state = AgentState.new(conversation_id="conv1", trace_id="trace1")
+    state.user_message = "What is the status of LH400 on 2027-09-15?"
+    state.current_intent = "flight_status"
+
+    plan = MockPlanner().create_plan(state)
+
+    assert plan == build_flight_status_plan(state.user_message)
+    assert [step.action for step in plan.steps] == ["get_flight_status"]
 
 
 def test_get_planner_returns_mock_by_default() -> None:
@@ -143,7 +155,7 @@ def test_ensure_plan_expands_search_only_when_book_intent_and_route_known() -> N
 
 def test_coerce_plan_for_intent_strips_validate_from_llm_search_plan() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     state.current_intent = "book_flight"
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "FRA"

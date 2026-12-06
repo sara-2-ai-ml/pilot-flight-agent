@@ -1,3 +1,4 @@
+import { airportCode } from "../lib/airports";
 import type { ApprovalResponse, BookingForm, ChatResponse, MockCheckoutResponse } from "../types";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "/api";
@@ -12,20 +13,17 @@ async function parseError(response: Response): Promise<string> {
 }
 
 export function buildSearchMessage(form: BookingForm): string {
-  const dep = form.departure.trim().toUpperCase();
-  const arr = form.arrival.trim().toUpperCase();
+  const searchValue = (value: string) => airportCode(value) ?? value.trim();
+  const dep = searchValue(form.departure);
+  const arr = searchValue(form.arrival);
   const date = form.departureDate.trim();
   const passengers = form.passengers.trim() || "1";
-  const email = form.email.trim();
+  const returnDate = form.returnDate.trim();
 
-  let message = `Find flights from ${dep} to ${arr} on ${date} for ${passengers} passenger(s).`;
-  if (form.returnDate.trim()) {
-    message += ` Return on ${form.returnDate.trim()}.`;
+  if (returnDate) {
+    return `Find flights from ${dep} to ${arr} on ${date} round-trip returning ${returnDate} for ${passengers} passenger(s).`;
   }
-  if (email) {
-    message += ` Contact email: ${email}.`;
-  }
-  return message;
+  return `Find flights from ${dep} to ${arr} on ${date} one-way for ${passengers} passenger(s).`;
 }
 
 export function buildBookMessage(seat: string, email: string): string {

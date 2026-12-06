@@ -18,7 +18,7 @@ def test_mock_checkout_completes_booking(tmp_path) -> None:
 
     chat = client.post(
         "/chat",
-        json={"message": "Book flights TIA to FRA on 2025-09-15", "conversation_id": conversation_id},
+        json={"message": "Book flights TIA to FRA on 2027-09-15", "conversation_id": conversation_id},
     )
     assert chat.status_code == 200
     assert chat.json()["pending_approval"] is not None
@@ -56,7 +56,7 @@ def test_mock_checkout_rejects_short_card(tmp_path) -> None:
 
     client.post(
         "/chat",
-        json={"message": "Book flights TIA to FRA on 2025-09-15", "conversation_id": conversation_id},
+        json={"message": "Book flights TIA to FRA on 2027-09-15", "conversation_id": conversation_id},
     )
 
     checkout = client.post(

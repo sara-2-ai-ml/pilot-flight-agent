@@ -14,7 +14,7 @@ from app.tools.booking_store import BookingStore
 
 def _flight_state() -> AgentState:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Find flights TIA to FRA on 2025-09-15"
+    state.user_message = "Find flights TIA to FRA on 2027-09-15"
     return state
 
 
@@ -57,6 +57,18 @@ def test_direct_adapter_runs_search_and_booking(tmp_path) -> None:
     assert state.booking.booking_id is not None
 
 
+def test_direct_adapter_gets_and_stores_flight_status(tmp_path) -> None:
+    adapter = _direct_adapter(tmp_path)
+    state = AgentState.new(conversation_id="status", trace_id="trace")
+    state.user_message = "Is flight LH400 delayed on 2027-09-15?"
+
+    result = adapter.get_flight_status(state)
+
+    assert result.success is True
+    assert state.flight_search.last_status is not None
+    assert state.flight_search.last_status.flight_number == "LH400"
+
+
 def test_mcp_adapter_runs_same_actions_via_client(tmp_path) -> None:
     direct = _direct_adapter(tmp_path)
     adapter = McpToolAdapter(
@@ -75,6 +87,22 @@ def test_mcp_adapter_runs_same_actions_via_client(tmp_path) -> None:
     assert booking.success is True
     assert adapter.mode == ToolsMode.MCP
     assert state.flight_search.selected_option_id == "LH001"
+
+
+def test_inprocess_mcp_adapter_gets_and_stores_flight_status(tmp_path) -> None:
+    direct = _direct_adapter(tmp_path)
+    adapter = McpToolAdapter(
+        settings=Settings(tools_mode=ToolsMode.MCP),
+        mcp_client=InProcessMcpClient(direct_adapter=direct),
+    )
+    state = AgentState.new(conversation_id="status", trace_id="trace")
+    state.user_message = "Status for LH400 on 2027-09-15"
+
+    result = adapter.get_flight_status(state)
+
+    assert result.success is True
+    assert state.flight_search.last_status is not None
+    assert state.flight_search.last_status.flight_number == "LH400"
 
 
 def test_flight_worker_works_with_direct_and_mcp_adapters(tmp_path) -> None:

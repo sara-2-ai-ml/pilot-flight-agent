@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.agent.state import get_state_store
 from app.config import Settings, get_settings
+from app.core import clock
 from app.main import create_app
 from app.models.planning import PlanStatus
 from evals.datasets.loader import load_all_cases, load_dataset
@@ -19,6 +21,10 @@ from evals.runners.results import EvalCaseResult, EvalRunSummary, EvalTurnResult
 
 if TYPE_CHECKING:
     from app.agent.state import AgentState
+
+# The eval datasets describe trips on fixed calendar dates (e.g. 2025-09-15).
+# Every case runs as if "today" were this day, so the suite stays valid forever.
+EVAL_REFERENCE_TODAY = date(2025, 9, 1)
 
 
 def _booking_count(db_path: str) -> int:
@@ -189,6 +195,10 @@ class EvalHttpRunner:
         reset_worker_registry()
 
     def run_case(self, case: EvalCase, *, category: EvalCategory | None = None) -> EvalCaseResult:
+        with clock.frozen_today(EVAL_REFERENCE_TODAY):
+            return self._run_case(case, category=category)
+
+    def _run_case(self, case: EvalCase, *, category: EvalCategory | None = None) -> EvalCaseResult:
         conversation_id = f"eval-{case.id}-{uuid.uuid4().hex[:8]}"
         turn_results: list[EvalTurnResult] = []
         last_status = 500

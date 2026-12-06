@@ -22,11 +22,11 @@ def test_explicit_travel_query_skips_phase_a_prompts() -> None:
     slots = TravelSlots(
         origin="TIA",
         destination="FRA",
-        travel_date="2025-09-15",
+        travel_date="2027-09-15",
         intent="search_flights",
     )
 
-    assert is_explicit_travel_query("Find flights TIA to FRA on 2025-09-15", slots) is True
+    assert is_explicit_travel_query("Find flights TIA to FRA on 2027-09-15", slots) is True
 
 
 def test_book_without_date_asks_trip_details_after_date() -> None:
@@ -40,7 +40,7 @@ def test_book_without_date_asks_trip_details_after_date() -> None:
     assert "travel" in first_message.lower()
 
     second_state, second_message = run_chat(
-        user_message="2025-09-15",
+        user_message="2027-09-15",
         trace_id="trace2",
         conversation_id=first_state.conversation_id,
         store=store,
@@ -60,7 +60,7 @@ def test_trip_details_then_preferences_then_search() -> None:
         conversation_id="conv-phase-a",
     )
     run_chat(
-        user_message="2025-09-15",
+        user_message="2027-09-15",
         trace_id="trace2",
         conversation_id="conv-phase-a",
         store=store,
@@ -94,7 +94,7 @@ def test_find_flights_still_skips_phase_a_prompts() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Find flights TIA to FRA on 2025-09-15",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
     )
@@ -109,7 +109,7 @@ def test_round_trip_search_includes_return_leg() -> None:
 
     state, message = run_chat(
         user_message=(
-            "Find flights TIA to FRA on 2025-09-15 round-trip returning 2025-09-18, just me, "
+            "Find flights TIA to FRA on 2027-09-15 round-trip returning 2027-09-18, just me, "
             "morning, economy"
         ),
         trace_id="trace1",
@@ -119,7 +119,7 @@ def test_round_trip_search_includes_return_leg() -> None:
     assert "Found 1 mock flights" in message
     assert "Return (FRA → TIA)" in message
     assert state.flight_search.trip_type == "round_trip"
-    assert state.flight_search.return_date == "2025-09-18"
+    assert state.flight_search.return_date == "2027-09-18"
     assert len(state.flight_search.return_results) == 1
     assert state.pending_approval is None
 
@@ -128,13 +128,13 @@ def test_handle_travel_details_prompts_when_round_trip_missing_return_date() -> 
     state = _state("book this")
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "FRA"
-    state.flight_search.date = "2025-09-15"
+    state.flight_search.date = "2027-09-15"
     state.current_intent = "book_flight"
     state.flight_search.trip_type = "round_trip"
 
     reply = handle_travel_details_clarification(
         state,
-        TravelSlots(intent="book_flight", travel_date="2025-09-15", trip_type="round_trip"),
+        TravelSlots(intent="book_flight", travel_date="2027-09-15", trip_type="round_trip"),
     )
 
     assert reply is not None
@@ -145,7 +145,7 @@ def test_albanian_one_shot_book_skips_phase_a_prompts() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Desha te rezervoj nje fluturim TIA to FRA on 2025-09-15",
+        user_message="Desha te rezervoj nje fluturim TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
     )
@@ -158,7 +158,7 @@ def test_preferences_can_be_skipped() -> None:
     state = _state("no preference")
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "FRA"
-    state.flight_search.date = "2025-09-15"
+    state.flight_search.date = "2027-09-15"
     state.flight_search.trip_type = "one_way"
     state.flight_search.trip_details_asked = True
     state.user_context["awaiting"] = "preferences"

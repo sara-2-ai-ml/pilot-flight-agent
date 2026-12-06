@@ -63,6 +63,24 @@
         "pending_approval": true,
         "booking_created": false
       }
+    },
+    {
+      "id": "hitl-switch-held-flight",
+      "description": "Switching to another listed flight replaces the held one before any booking write.",
+      "tags": ["dialogue", "select", "approval", "multi_turn"],
+      "turns": [
+        { "action": "chat", "message": "Find flights TIA to FRA on 2025-09-15" },
+        { "action": "chat", "message": "Book LH002" },
+        { "action": "chat", "message": "actually the morning one" }
+      ],
+      "expectations": {
+        "outcome": "pending_approval",
+        "http_status": 200,
+        "message_contains": ["Selected flight LH001", "Booking approval required"],
+        "message_not_contains": ["LH002 dep"],
+        "pending_approval": true,
+        "booking_created": false
+      }
     }
   ]
 }

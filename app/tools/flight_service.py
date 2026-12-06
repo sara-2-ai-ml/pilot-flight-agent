@@ -159,6 +159,9 @@ def format_flight_results_message(state: AgentState, *, source: str) -> str:
     if not options:
         return f"No {source} flights found from {origin} to {destination}."
 
+    # Lets the API attach the structured options so the UI can render flight cards.
+    state.user_context["last_reply_kind"] = "flight_results"
+
     trip_label = ""
     if state.flight_search.trip_type == "round_trip":
         return_date = state.flight_search.return_date or "your return date"
@@ -203,6 +206,15 @@ def _select_flight_option(state: AgentState):
     results = state.flight_search.results
     if not results:
         return None
+
+    # The dialogue layer already resolved which listed flight the user meant.
+    from app.agent.dialogue import CHOSEN_FLIGHT_KEY
+
+    chosen = state.user_context.get(CHOSEN_FLIGHT_KEY)
+    if chosen:
+        for option in results:
+            if option.id.upper() == chosen.upper():
+                return option
 
     flight_number = parse_flight_number(state.user_message)
     if flight_number:

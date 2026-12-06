@@ -1,11 +1,32 @@
+# Python
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+.uv-cache/
+
+# Secrets — only the example files are committed
 .env
+.env.*
+!.env.example
+
+# Local data, logs and scratch files
 *.db
+*.db-shm
+*.db-wal
 data/eval_*/
+*.log
+tmp/
+
+# Personal notes (not part of the project)
+PILOT_AI_INTERVIEW_BRIEF.md
+
+# Frontend build output
 node_modules/
 frontend/dist/
+*.tsbuildinfo
+
+# Editor / OS
+.cursor/
 .DS_Store

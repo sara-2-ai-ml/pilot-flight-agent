@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import time
 from typing import Any, TypeVar
 
 import httpx
@@ -31,8 +32,33 @@ T = TypeVar("T")
 _AUTH_HEADERS = {"Content-Type": "application/x-www-form-urlencoded"}
 _JSON_HEADERS = {"Accept": "application/json"}
 _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_MALFORMED_RESPONSE_CODE = "malformed_response"
+_TOKEN_REFRESH_MARGIN_SECONDS = 30.0
 _LUFTHANSA_CIRCUIT = "lufthansa_api"
 _logger = get_logger("tools.lufthansa")
+
+
+def _is_object_or_object_list(value: Any) -> bool:
+    return value is None or isinstance(value, dict) or (
+        isinstance(value, list) and all(isinstance(item, dict) for item in value)
+    )
+
+
+def _has_valid_operation_shape(path: str, payload: dict[str, Any]) -> bool:
+    if "/operations/schedules/" in path:
+        resource = payload.get("ScheduleResource")
+        if not isinstance(resource, dict) or not _is_object_or_object_list(resource.get("Schedule")):
+            return False
+        schedules = resource.get("Schedule") or []
+        if isinstance(schedules, dict):
+            schedules = [schedules]
+        return all(_is_object_or_object_list(schedule.get("Flight")) for schedule in schedules)
+
+    resource = payload.get("FlightStatusResource")
+    if not isinstance(resource, dict):
+        return False
+    flights = resource.get("Flights")
+    return isinstance(flights, dict) and _is_object_or_object_list(flights.get("Flight"))
 
 
 class LufthansaApiError(Exception):
@@ -55,7 +81,10 @@ def is_lufthansa_retryable_error(exc: BaseException) -> bool:
     if isinstance(exc, httpx.TransportError):
         return True
     if isinstance(exc, LufthansaApiError):
-        return exc.status_code in _RETRYABLE_STATUS_CODES
+        return (
+            exc.status_code in _RETRYABLE_STATUS_CODES
+            or exc.code == _MALFORMED_RESPONSE_CODE
+        )
     return False
 
 
@@ -93,6 +122,7 @@ class LufthansaClient:
             timeout=httpx_timeout_from_settings(self._settings),
         )
         self._cached_token: LufthansaAccessToken | None = None
+        self._cached_token_expires_at: float | None = None
 
     def close(self) -> None:
         if self._owns_client:
@@ -169,7 +199,14 @@ class LufthansaClient:
 
     def fetch_access_token(self, *, force_refresh: bool = False) -> LufthansaAccessToken:
         """Exchange API key + secret for a short-lived bearer token."""
-        if self._cached_token is not None and not force_refresh:
+        token_is_current = (
+            self._cached_token is not None
+            and (
+                self._cached_token_expires_at is None
+                or time.monotonic() < self._cached_token_expires_at
+            )
+        )
+        if token_is_current and not force_refresh:
             return self._cached_token
 
         client_id, client_secret = self._require_credentials()
@@ -197,15 +234,31 @@ class LufthansaClient:
                     status_code=response.status_code,
                 )
 
-            payload = response.json()
-            return LufthansaAccessToken(
-                access_token=payload["access_token"],
-                expires_in=int(payload.get("expires_in", 0)),
-            )
+            try:
+                payload = response.json()
+                access_token = payload["access_token"]
+                expires_in = int(payload["expires_in"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise LufthansaApiError(
+                    "Lufthansa OAuth returned a malformed response.",
+                    code=_MALFORMED_RESPONSE_CODE,
+                ) from exc
+            if not isinstance(payload, dict) or not isinstance(access_token, str) or not access_token:
+                raise LufthansaApiError(
+                    "Lufthansa OAuth returned a malformed response.",
+                    code=_MALFORMED_RESPONSE_CODE,
+                )
+            return LufthansaAccessToken(access_token=access_token, expires_in=expires_in)
 
         token = self._call_with_reliability(_fetch)
         self._cached_token = token
+        usable_lifetime = max(0.0, float(token.expires_in) - _TOKEN_REFRESH_MARGIN_SECONDS)
+        self._cached_token_expires_at = time.monotonic() + usable_lifetime
         return token
+
+    def _invalidate_access_token(self) -> None:
+        self._cached_token = None
+        self._cached_token_expires_at = None
 
     def _authorized_headers(self) -> dict[str, str]:
         token = self.fetch_access_token()
@@ -222,27 +275,47 @@ class LufthansaClient:
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         def _request() -> dict[str, Any]:
-            try:
-                response = self._http.request(
-                    method,
-                    path,
-                    headers=self._authorized_headers(),
-                    params=params,
-                )
-            except httpx.TimeoutException as exc:
-                raise LufthansaApiError(
-                    f"Lufthansa API request timed out for {path} "
-                    f"after {self._settings.external_http_timeout_seconds} seconds.",
-                ) from exc
+            def _send() -> httpx.Response:
+                try:
+                    return self._http.request(
+                        method,
+                        path,
+                        headers=self._authorized_headers(),
+                        params=params,
+                    )
+                except httpx.TimeoutException as exc:
+                    raise LufthansaApiError(
+                        f"Lufthansa API request timed out for {path} "
+                        f"after {self._settings.external_http_timeout_seconds} seconds.",
+                    ) from exc
+
+            response = _send()
+            if response.status_code == 401:
+                self._invalidate_access_token()
+                response = _send()
 
             if response.status_code >= 400:
                 raise LufthansaApiError(
                     f"Lufthansa API request failed for {path}.",
                     status_code=response.status_code,
                 )
-            payload = response.json()
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise LufthansaApiError(
+                    f"Lufthansa API returned malformed JSON for {path}.",
+                    code=_MALFORMED_RESPONSE_CODE,
+                ) from exc
             if not isinstance(payload, dict):
-                raise LufthansaApiError(f"Lufthansa API returned unexpected payload for {path}.")
+                raise LufthansaApiError(
+                    f"Lufthansa API returned unexpected payload for {path}.",
+                    code=_MALFORMED_RESPONSE_CODE,
+                )
+            if not _has_valid_operation_shape(path, payload):
+                raise LufthansaApiError(
+                    f"Lufthansa API returned unexpected payload for {path}.",
+                    code=_MALFORMED_RESPONSE_CODE,
+                )
             return payload
 
         return self._call_with_reliability(_request)

@@ -47,7 +47,7 @@ def test_record_reflection_captures_step_and_trace_context() -> None:
 
 def test_evaluate_and_record_populates_full_reflection_entry() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
     assert step is not None
@@ -64,7 +64,7 @@ def test_evaluate_and_record_populates_full_reflection_entry() -> None:
 
 def test_reflection_history_survives_agent_state_roundtrip() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     state.plan = build_default_flight_plan("Find flights")
     step = select_current_step(state)
     assert step is not None
@@ -83,30 +83,30 @@ def test_reflection_history_records_all_evaluator_outcomes() -> None:
     settings = Settings(max_step_retries=1, max_replan_attempts=0)
 
     continue_state, _ = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace-continue",
         store=store,
     )
     retry_state, _ = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace-retry",
         store=InMemoryStateStore(),
         settings=settings,
         stub_failures={"search": 3},
     )
     replan_state, _ = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace-replan",
         store=InMemoryStateStore(),
         stub_replan=["search"],
     )
     ask_state, _ = run_chat(
-        user_message="Find the cheapest flight TIA to FRA",
+        user_message="Find the cheapest flight TIA to FRA on 2027-09-15",
         trace_id="trace-ask",
         store=InMemoryStateStore(),
     )
     fail_state, _ = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace-fail",
         store=InMemoryStateStore(),
         stub_fail_evaluation=["search"],
@@ -135,7 +135,7 @@ def test_reflection_history_grows_across_conversation_turns() -> None:
     conversation_id = "conv-reflection"
 
     first_state, _ = run_chat(
-        user_message="Find the cheapest flight TIA to FRA",
+        user_message="Find the cheapest flight TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id=conversation_id,
         store=store,

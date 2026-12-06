@@ -39,7 +39,7 @@ flowchart LR
     subgraph Backend["Python API :8000"]
         API["FastAPI"]
         Agent["Agent runtime"]
-        Store["State store\nin-memory"]
+        Store["State store\nSQLite"]
     end
     subgraph External
         Claude["Anthropic API\nNLU · planner · prompts"]
@@ -62,7 +62,7 @@ flowchart LR
 | **React UI** | Chat, seat selection, approval screen — calls the API via `/api` proxy |
 | **FastAPI** | HTTP, guardrails, rate limits, trace_id — no heavy business logic |
 | **Agent runtime** | NLU → clarification → plan → workers → reflection — core product logic |
-| **State store** | `AgentState` per `conversation_id` (plan, flights, pending approval) |
+| **State store** | Persistent SQLite `AgentState` per `conversation_id` (plan, flights, pending approval) |
 | **Anthropic** | When `*_USE_MOCK=false`: understands text, plans steps, generates natural prompts |
 | **Flight API** | Returns schedules (mock or live); mock mode has no reliable pricing |
 | **SQLite** | Bookings only after `POST /approvals/confirm` |
@@ -341,7 +341,7 @@ docker compose down
 
 Notes:
 
-- Bookings persist in the named Docker volume `booking-data` (`BOOKING_DB_PATH=/app/data/bookings.db`).
+- Bookings and conversation state persist in the named Docker volume `booking-data`, in separate SQLite files (`BOOKING_DB_PATH=/app/data/bookings.db`, `STATE_DB_PATH=/app/data/conversations.db`).
 - Override settings via environment variables in `docker-compose.yml` or a local `.env` file (e.g. `TOOLS_MODE=mcp`).
 - For MCP mode in Docker, `MCP_PYTHON_EXECUTABLE=/usr/local/bin/python` is set in the image.
 
@@ -372,6 +372,7 @@ Copy `.env.example` to `.env` and adjust as needed. Important defaults for local
 | `FLIGHT_API_USE_MOCK` | `true` | Use mock flight search results |
 | `TOOLS_MODE` | `direct` | Call tools in-process (`mcp` for MCP servers) |
 | `BOOKING_DB_PATH` | `data/bookings.db` | SQLite booking store |
+| `STATE_DB_PATH` | `data/conversations.db` | SQLite conversation-state store |
 | `RATE_LIMIT_ENABLED` | `true` | Per-IP and per-conversation limits |
 | `DEBUG` | `false` | Set `true` to expose cost debug in `/chat` responses |
 

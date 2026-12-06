@@ -21,7 +21,7 @@ def test_run_chat_creates_and_updates_state() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Find flights TIA to FRA",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
     )
@@ -30,7 +30,7 @@ def test_run_chat_creates_and_updates_state() -> None:
     assert "LH001" in message
     assert "Selected flight LH001" not in message
     assert state.iteration_count == 1
-    assert state.user_message == "Find flights TIA to FRA"
+    assert state.user_message == "Find flights TIA to FRA on 2027-09-15"
     assert state.language == Language.EN
     assert state.plan.status == PlanStatus.COMPLETED
     assert len(state.flight_search.results) == 3
@@ -48,7 +48,7 @@ def test_run_chat_expands_search_only_plan_to_hitl() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
         planner=SearchOnlyPlanner(),
@@ -64,7 +64,7 @@ def test_run_chat_reuses_conversation_state() -> None:
     store = InMemoryStateStore()
 
     first_state, _ = run_chat(
-        user_message="Find flights TIA to FRA",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id="conv1",
         store=store,
@@ -96,12 +96,12 @@ def test_run_chat_detects_albanian_hint() -> None:
     assert state.language == Language.SQ
 
 
-def test_run_chat_stops_when_budget_exceeded() -> None:
+def test_iteration_budget_is_per_turn_not_cumulative_conversation_turns() -> None:
     store = InMemoryStateStore()
     settings = Settings(max_iterations=1)
 
     _, first_message = run_chat(
-        user_message="Find flights TIA to FRA",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="t1",
         conversation_id="c1",
         settings=settings,
@@ -116,7 +116,7 @@ def test_run_chat_stops_when_budget_exceeded() -> None:
     )
 
     assert "Found 3 mock" in first_message
-    assert "budget exceeded" in second_message.lower()
+    assert "budget exceeded" not in second_message.lower()
     assert state.iteration_count == 2
 
 
@@ -124,7 +124,7 @@ def test_run_chat_stores_plan_in_state() -> None:
     store = InMemoryStateStore()
 
     state, _ = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
     )
@@ -146,7 +146,7 @@ def test_run_chat_completes_plan_in_single_request() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
     )
@@ -160,7 +160,7 @@ def test_run_chat_retries_failed_step_then_continues() -> None:
     settings = Settings(max_step_retries=3)
 
     state, message = run_chat(
-        user_message="Find flights TIA to FRA",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
         settings=settings,
@@ -179,7 +179,7 @@ def test_run_chat_fails_after_max_retries() -> None:
     settings = Settings(max_step_retries=2)
 
     state, _message = run_chat(
-        user_message="Find flights TIA to FRA",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
         settings=settings,
@@ -197,7 +197,7 @@ def test_run_chat_returns_graceful_fail_from_evaluator() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Find flights TIA to FRA",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
         stub_fail_evaluation=["search"],
@@ -214,7 +214,7 @@ def test_run_chat_replans_and_completes_new_plan() -> None:
     planner = SearchOnlyMockPlanner()
 
     state, message = run_chat(
-        user_message="Book flights TIA to FRA on 2025-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
         planner=planner,
@@ -235,7 +235,7 @@ def test_run_chat_fails_after_max_replan_attempts() -> None:
     planner = SearchOnlyMockPlanner()
 
     state, _message = run_chat(
-        user_message="Find flights TIA to FRA",
+        user_message="Find flights TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
         settings=settings,
@@ -252,7 +252,7 @@ def test_run_chat_asks_user_for_cheapest_flight_without_prices() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
-        user_message="Find the cheapest flight TIA to FRA",
+        user_message="Find the cheapest flight TIA to FRA on 2027-09-15",
         trace_id="trace1",
         store=store,
     )
@@ -269,7 +269,7 @@ def test_run_chat_resumes_plan_after_user_replies() -> None:
     store = InMemoryStateStore()
 
     first_state, first_message = run_chat(
-        user_message="Find the cheapest flight TIA to FRA",
+        user_message="Find the cheapest flight TIA to FRA on 2027-09-15",
         trace_id="trace1",
         conversation_id="conv1",
         store=store,
@@ -330,7 +330,7 @@ def test_run_chat_recovers_after_clarification_with_route() -> None:
         store=store,
     )
     state, second_message = run_chat(
-        user_message="TIA to FRA on 2025-09-15",
+        user_message="TIA to FRA on 2027-09-15",
         trace_id="trace2",
         conversation_id=conversation_id,
         store=store,

@@ -22,7 +22,12 @@ _IATA_TO_LABEL: dict[str, str] = {
     "BRU": "Brussels",
     "ATH": "Athens",
     "SKG": "Thessaloniki",
+    "FCO": "Rome",
+    "BER": "Berlin",
+    "BCN": "Barcelona",
 }
+
+_REGION_LABELS_SQ = {"Germany": "Gjermani", "Spain": "Spanjë", "Greece": "Greqi"}
 
 _TECHNICAL_IATA = re.compile(
     r"\b(" + "|".join(_IATA_TO_LABEL.keys()) + r")\b",
@@ -90,6 +95,10 @@ def infer_clarification_situation(
     resolved_origin = origin or slots.origin or state.flight_search.origin
     resolved_destination = destination or slots.destination or state.flight_search.destination
 
+    if state.user_context.get("origin_region") and not resolved_origin:
+        return "origin_city"
+    if state.user_context.get("destination_region") and not resolved_destination:
+        return "destination_city"
     if resolved_origin and resolved_destination and mentions_vague_travel_date(state.user_message):
         return "vague_date"
     if resolved_destination and not resolved_origin:
@@ -148,6 +157,22 @@ class MockConversationalPromptGenerator:
                 f"Nga {origin_name}, ku dëshironi të shkoni?"
                 if sq
                 else f"Flying from {origin_name} — where would you like to go?"
+            )
+        if situation == "destination_city":
+            region = state.user_context.get("destination_region", "that country")
+            region = _REGION_LABELS_SQ.get(region, region) if sq else region
+            return (
+                f"Cilin qytet në {region} dëshironi si destinacion?"
+                if sq
+                else f"Which city in {region} would you like to fly to?"
+            )
+        if situation == "origin_city":
+            region = state.user_context.get("origin_region", "that country")
+            region = _REGION_LABELS_SQ.get(region, region) if sq else region
+            return (
+                f"Nga cili qytet në {region} do të niseni?"
+                if sq
+                else f"Which city in {region} will you depart from?"
             )
         if situation == "missing_date":
             return (
@@ -294,6 +319,8 @@ def _still_needed_for_situation(situation: str) -> str:
         "missing_route": "departure city and destination",
         "missing_origin": "departure city",
         "missing_destination": "destination",
+        "destination_city": "destination city in the known country",
+        "origin_city": "departure city in the known country",
         "missing_date": "travel date",
         "vague_date": "specific day this month",
         "complaint_recovery": "where they want to go and when",
@@ -360,7 +387,10 @@ def resolve_clarification_message(
         destination=destination,
     )
 
-    if is_natural_clarification(slots.clarification_message):
+    if is_natural_clarification(slots.clarification_message) and _matches_language(
+        slots.clarification_message or "",
+        state.language,
+    ):
         return slots.clarification_message or ""
 
     return generate_agent_message(
@@ -370,3 +400,28 @@ def resolve_clarification_message(
         destination=destination,
         settings=settings,
     )
+
+
+def _matches_language(text: str, language: Language) -> bool:
+    """Reject turn-local clarification text in the wrong conversation language."""
+    lowered = text.lower()
+    if language == Language.SQ:
+        return any(
+            token in lowered
+            for token in (
+                "dëshir",
+                "deshir",
+                "cil",
+                "ku ",
+                "nga ",
+                "flutur",
+                "udhët",
+                "udhet",
+                "keni",
+                "nisje",
+                "kthim",
+            )
+        )
+    if language == Language.EN:
+        return any(token in lowered for token in ("where", "which", "when", "would", "flight"))
+    return True

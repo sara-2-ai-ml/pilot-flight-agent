@@ -184,7 +184,7 @@ def test_llm_planner_returns_valid_plan_from_mock_response() -> None:
 
 def test_ensure_plan_attaches_valid_plan_from_mock_llm() -> None:
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
-    state.user_message = "Book flights TIA to FRA on 2025-09-15"
+    state.user_message = "Book flights TIA to FRA on 2027-09-15"
     planner = LlmPlanner(
         settings=Settings(anthropic_api_key="test-key", planner_use_mock=False),
         client=_mock_llm_response(SAMPLE_PLAN_JSON),
