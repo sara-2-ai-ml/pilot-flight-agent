@@ -21,6 +21,7 @@ export type ApprovalFlight = {
   destination: string;
   departure_time: string;
   arrival_time: string;
+  price?: number | null;
 };
 
 export type PendingApproval = {
@@ -31,6 +32,11 @@ export type PendingApproval = {
   passenger: string;
   route: ApprovalRoute;
   flight: ApprovalFlight;
+  return_flight?: ApprovalFlight | null;
+  travelers?: number;
+  passengers?: string[];
+  currency?: string | null;
+  total_price?: number | null;
 };
 
 export type FlightOptionDto = {
@@ -40,6 +46,9 @@ export type FlightOptionDto = {
   departure_time: string;
   arrival_time: string;
   carrier: string;
+  price?: number | null;
+  currency?: string | null;
+  duration_minutes?: number | null;
 };
 
 export type FlightOptions = {
@@ -61,12 +70,50 @@ export type TripSummary = {
   passengers: number;
 };
 
+export type ThinkingMode = "claude" | "limited" | "offline";
+
+export type ThinkingStep = {
+  id: string;
+  worker: string;
+  action: string;
+  status: "pending" | "in_progress" | "completed" | "failed" | "skipped";
+};
+
+export type Thinking = {
+  mode: ThinkingMode;
+  fallbacks: ("understanding" | "planning" | "phrasing")[];
+  understood: {
+    source: "claude" | "rules" | null;
+    intent: string | null;
+    dialogue_act: string | null;
+    slots: {
+      origin?: string;
+      destination?: string;
+      travel_date?: string;
+      return_date?: string;
+      trip_type?: string;
+      passengers?: number;
+      time_of_day?: string;
+      traveler_names?: number;
+    };
+  };
+  plan: {
+    source: "claude" | "rules" | null;
+    status: string;
+    steps: ThinkingStep[];
+  };
+  tools: { tool: string; action: string; status: string; error_code?: string }[];
+  safety: { input_checked: boolean; awaiting_approval: boolean; reply_redacted: boolean };
+  latency_ms: number;
+};
+
 export type ChatResponse = {
   trace_id: string;
   conversation_id: string;
   message: string;
   pending_approval?: PendingApproval | null;
   flight_options?: FlightOptions | null;
+  thinking?: Thinking | null;
 };
 
 export type ApprovalResponse = {
@@ -82,6 +129,7 @@ export type ChatMessage = {
   text: string;
   flights?: FlightOptions;
   summary?: TripSummary;
+  thinking?: Thinking;
 };
 
 export type AppStep = "landing" | "chat" | "seats" | "checkout" | "booked";
@@ -92,4 +140,62 @@ export type MockCheckoutResponse = {
   message: string;
   success: boolean;
   booking_id: string;
+};
+
+export type TranscriptEntry = {
+  role: "user" | "agent";
+  text: string;
+  at: string;
+  flight_options?: FlightOptions | null;
+};
+
+export type TripRecord = {
+  booking_id: string;
+  flight_id: string;
+  origin: string;
+  destination: string;
+  origin_city?: string | null;
+  destination_city?: string | null;
+  departure_time: string;
+  arrival_time: string;
+  passenger: string;
+  booked_at: string;
+  passengers?: string[];
+  return_flight_id?: string | null;
+  return_booking_id?: string | null;
+  return_departure_time?: string | null;
+  return_arrival_time?: string | null;
+  total_price?: number | null;
+  currency?: string | null;
+  status?: "confirmed" | "cancelled";
+  cancelled_at?: string | null;
+};
+
+export type TripListItem = TripRecord & { conversation_id: string };
+
+export type ConversationStatus = "booked" | "awaiting_approval" | "flights_found" | "planning";
+
+export type ConversationListItem = {
+  conversation_id: string;
+  title: string;
+  subtitle?: string | null;
+  status: ConversationStatus;
+  updated_at: string;
+  message_count: number;
+};
+
+export type ConversationDetail = {
+  conversation_id: string;
+  title: string;
+  status: ConversationStatus;
+  messages: TranscriptEntry[];
+  pending_approval?: PendingApproval | null;
+  trip: {
+    origin?: string | null;
+    destination?: string | null;
+    date?: string | null;
+    return_date?: string | null;
+    passengers?: number | null;
+  };
+  trips: TripRecord[];
 };

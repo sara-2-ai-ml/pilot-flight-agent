@@ -7,6 +7,7 @@ from app.agent.state import AgentState, StateStore, get_state_store
 from app.agent.tool_history import record_tool_call
 from app.config import Settings, get_settings
 from app.guardrails.approval import APPROVAL_CANCELLED_STATUS
+from app.models.agent import Language
 from app.models.booking import BookingState
 from app.models.planning import PlanStatus, PlanStep, StepStatus
 
@@ -32,6 +33,9 @@ def _apply_create_booking_approval(state: AgentState, payload: dict[str, object]
         approval = parse_booking_approval(payload)
         state.flight_search.selected_option_id = approval.flight_id
         state.user_message = f"Book flight for {approval.passenger}"
+        # Book exactly what the user approved: these names and these legs.
+        state.booking.passengers = list(approval.passengers)
+        state.booking.return_flight = approval.return_flight.id if approval.return_flight else None
         return
 
     flight_id = payload.get("flight_id")
@@ -42,19 +46,51 @@ def _apply_create_booking_approval(state: AgentState, payload: dict[str, object]
         state.user_message = f"Book flight for {passenger}"
 
 
+def missing_names_message(state: AgentState, missing: int) -> str:
+    if state.language == Language.SQ:
+        return (
+            "Më duhet emri i plotë i çdo udhëtari para rezervimit."
+            if missing == 1
+            else f"Më duhen edhe {missing} emra udhëtarësh para rezervimit."
+        )
+    return (
+        "I need the full name of every traveler before booking."
+        if missing == 1
+        else f"I still need {missing} traveler names before booking."
+    )
+
+
 def confirm_pending_approval(
     state: AgentState,
     *,
     settings: Settings | None = None,
+    passengers: list[str] | None = None,
 ) -> tuple[str, bool]:
-    """Execute an approved WRITE action and clear pending approval on success."""
+    """Execute an approved WRITE action and clear pending approval on success.
+
+    Nothing is booked until every traveler has a name on the approval.
+    """
     if state.pending_approval is None:
         raise ApprovalFlowError("No pending approval for this conversation.")
 
-    payload = state.pending_approval
-    action = payload.get("action")
+    action = state.pending_approval.get("action")
     if action != "create_booking":
         raise ApprovalFlowError(f"Unsupported approval action '{action}'.")
+
+    from app.guardrails.approval import parse_booking_approval, set_approval_passengers
+
+    if passengers is not None:
+        state.pending_approval = set_approval_passengers(state.pending_approval, passengers)
+    if "route" in state.pending_approval:
+        missing = parse_booking_approval(state.pending_approval).names_missing
+        if missing:
+            return missing_names_message(state, missing), False
+
+    payload = state.pending_approval
+    # The exact card the user approved, for "My trips" once the approval is cleared.
+    import json
+
+    state.user_context["last_approved"] = json.dumps(payload)
 
     step = find_plan_step(state, str(payload.get("step_id", "")))
     if step is None:
@@ -113,6 +149,7 @@ def run_confirm_approval(
     trace_id: str,
     settings: Settings | None = None,
     store: StateStore | None = None,
+    passengers: list[str] | None = None,
 ) -> tuple[AgentState, str, bool]:
     """Load session state, confirm pending approval, and persist."""
     resolved_store = store or get_state_store()
@@ -121,7 +158,7 @@ def run_confirm_approval(
         raise ApprovalFlowError(f"Conversation '{conversation_id}' not found.")
 
     state.trace_id = trace_id
-    message, success = confirm_pending_approval(state, settings=settings)
+    message, success = confirm_pending_approval(state, settings=settings, passengers=passengers)
     resolved_store.save(state)
     return state, message, success
 

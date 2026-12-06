@@ -1,6 +1,5 @@
 """Approval confirm/cancel tests — Phase 7.4."""
 
-import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,13 +12,14 @@ from app.agent.approval_flow import (
     run_confirm_approval,
 )
 from app.agent.loop import run_chat
-from app.agent.state import AgentState, InMemoryStateStore, SQLiteStateStore, get_state_store
+from app.agent.state import AgentState, InMemoryStateStore, PostgresStateStore, get_state_store
 from app.config import Settings
 from app.main import app
 from app.models.booking import BookingStatus
 from app.models.planning import PlanStatus, StepStatus
 from app.tools.booking_service import mock_booking_id
 from app.tools.booking_store import BookingStore
+from tests.db_helpers import row_count
 
 
 def _queue_booking_approval(
@@ -27,13 +27,12 @@ def _queue_booking_approval(
     *,
     store: InMemoryStateStore | None = None,
 ) -> tuple[InMemoryStateStore, str, Settings]:
-    db_path = tmp_path / "bookings.db"
     resolved_store = store or get_state_store()
-    settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
+    settings = Settings(flight_api_use_mock=True)
     conversation_id = "conv-approval-1"
 
     run_chat(
-        user_message="Book flights TIA to FRA on 2027-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15 for Ana Krasniqi",
         trace_id="trace1",
         conversation_id=conversation_id,
         settings=settings,
@@ -63,7 +62,7 @@ def test_confirm_pending_approval_creates_booking(tmp_path) -> None:
     assert state.booking.status == BookingStatus.PENDING
     assert state.plan.status == PlanStatus.COMPLETED
     assert state.plan.steps[2].status == StepStatus.COMPLETED
-    assert BookingStore(settings.booking_db_path).get(state.booking.booking_id) is not None
+    assert BookingStore().get(state.booking.booking_id) is not None
 
 
 def test_cancel_pending_approval_clears_state_without_db_write(tmp_path) -> None:
@@ -82,9 +81,7 @@ def test_cancel_pending_approval_clears_state_without_db_write(tmp_path) -> None
     assert state.booking.booking_id is None
     assert state.plan.steps[2].status == StepStatus.SKIPPED
     assert state.plan.status == PlanStatus.COMPLETED
-    with sqlite3.connect(settings.booking_db_path) as conn:
-        count = conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
-    assert count == 0
+    assert row_count() == 0
 
 
 def test_confirm_raises_when_no_pending_approval() -> None:
@@ -186,26 +183,22 @@ def test_run_cancel_approval_persists_state(tmp_path) -> None:
     assert persisted.plan.status == PlanStatus.COMPLETED
 
 
-def test_pending_approval_survives_sqlite_store_reinstantiation(tmp_path) -> None:
-    state_db_path = tmp_path / "conversations.db"
-    booking_db_path = tmp_path / "bookings.db"
-    first_store = SQLiteStateStore(str(state_db_path))
+def test_pending_approval_survives_postgres_store_reinstantiation(tmp_path) -> None:
+    first_store = PostgresStateStore()
     settings = Settings(
         flight_api_use_mock=True,
-        booking_db_path=str(booking_db_path),
-        state_db_path=str(state_db_path),
     )
     conversation_id = "persistent-approval"
 
     run_chat(
-        user_message="Book flights TIA to FRA on 2027-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15 for Ana Krasniqi",
         trace_id="trace1",
         conversation_id=conversation_id,
         settings=settings,
         store=first_store,
     )
 
-    restored = SQLiteStateStore(str(state_db_path)).get(conversation_id)
+    restored = PostgresStateStore().get(conversation_id)
 
     assert restored is not None
     assert restored.pending_approval is not None

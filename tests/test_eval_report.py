@@ -15,7 +15,7 @@ from evals.runners import run_all_evals
 
 
 def test_build_eval_report_from_full_suite(tmp_path) -> None:
-    summary = run_all_evals(booking_db_path=tmp_path / "bookings.db")
+    summary = run_all_evals()
     report = build_eval_report(summary, run_type="full")
 
     assert report.run_type == "full"
@@ -29,7 +29,6 @@ def test_build_eval_report_from_full_suite(tmp_path) -> None:
 
 def test_format_eval_report_json_is_valid(tmp_path) -> None:
     summary = run_regression_evals(
-        booking_db_path=tmp_path / "bookings.db",
         enforce_thresholds=False,
     )
     report = build_eval_report(summary, run_type="regression")
@@ -42,7 +41,6 @@ def test_format_eval_report_json_is_valid(tmp_path) -> None:
 
 def test_format_eval_report_markdown_includes_tables(tmp_path) -> None:
     summary = run_regression_evals(
-        booking_db_path=tmp_path / "bookings.db",
         enforce_thresholds=False,
     )
     report = build_eval_report(summary, run_type="regression")
@@ -86,7 +84,6 @@ def test_format_eval_report_markdown_lists_failures() -> None:
 
 def test_write_eval_report_creates_json_and_markdown(tmp_path) -> None:
     summary = run_regression_evals(
-        booking_db_path=tmp_path / "bookings.db",
         enforce_thresholds=False,
     )
     output_dir = tmp_path / "reports"

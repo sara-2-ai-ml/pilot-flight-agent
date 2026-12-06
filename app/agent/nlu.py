@@ -27,6 +27,7 @@ from app.agent.travel_details import (
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.core.tracing import trace_span
+from app.core.turn_insights import note_fallback, note_understanding
 from app.models.agent import Language
 from app.models.nlu import TravelSlots
 from app.models.planning import PlanStatus
@@ -51,16 +52,18 @@ Schema:
   "needs_clarification": boolean,
   "clarification_message": "string or null",
   "dialogue_act": "select_flight" | "ask_about_flights" | "change_mind" | "change_dates"
-                  | "change_route" | "cancel" | "new_search" | null,
+                  | "change_route" | "cancel" | "new_search" | "provide_passengers" | null,
   "flight_ref": {
     "flight_id": "flight id exactly as listed on screen, or null",
     "position": "1-based position in the on-screen list, -1 for the last one, or null",
     "time_of_day": "morning" | "afternoon" | "evening" | null,
     "departure_time": "HH:MM (or HH when only the hour is said), or null",
-    "superlative": "earliest" | "latest" | "shortest" | "longest" | "cheapest" | null
+    "superlative": "earliest" | "latest" | "shortest" | "longest" | "cheapest" | null,
+    "leg": "outbound" | "return" | null
   } | null,
   "question_topic": "duration" | "arrival" | "departure" | "direct" | "price" | "general" | null,
-  "date_shift_days": "integer like 1 for 'a day later', -2 for 'two days earlier', or null"
+  "date_shift_days": "integer like 1 for 'a day later', -2 for 'two days earlier', or null",
+  "passenger_names": ["full name exactly as the user wrote it", "..."]
 }
 
 Rules:
@@ -85,6 +88,11 @@ Dialogue acts (what the user is doing with the conversation; null for an ordinar
 - change_route: wants a different origin/destination but has not said which one.
 - cancel: stops the current booking request ("cancel", "never mind", "anulo").
 - new_search: wants to start over from scratch.
+- provide_passengers: gives traveler names for the booking awaiting approval
+  ("Ana Krasniqi and Ben Hoxha", "it's for my mum, Drita Hoxha"). Put each full name in
+  passenger_names. Never invent or complete a name.
+- flight_ref.leg: "return" when they talk about the flight back ("the evening return"),
+  "outbound" for the flight there; null when they do not say.
 - A message that gives a new route or date is a new search request, not select_flight.
 - A time of day used to pick a listed flight goes in flight_ref.time_of_day, NOT in time_of_day.
 """
@@ -949,10 +957,14 @@ def _screen_context(state: AgentState) -> str:
     flight = approval.get("flight") if isinstance(approval, dict) else None
     flight_id = flight.get("id") if isinstance(flight, dict) else approval.get("flight_id")
     lines.append(f"Booking awaiting approval: {flight_id or 'none'}")
+    if flight_id:
+        travelers = approval.get("travelers") or 1
+        names = approval.get("passengers") or []
+        lines.append(f"Traveler names on it: {len(names)} of {travelers}")
     return "\n".join(lines) + "\n"
 
 
-_DIALOGUE_KEYS = ("dialogue_act", "flight_ref", "question_topic", "date_shift_days")
+_DIALOGUE_KEYS = ("dialogue_act", "flight_ref", "question_topic", "date_shift_days", "passenger_names")
 
 
 def _sanitize_dialogue_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1202,5 +1214,11 @@ def extract_travel_slots(
                 "nlu_llm_unavailable_fallback",
                 extra={"event": "nlu_llm_unavailable_fallback", "issue": str(exc)},
             )
+            note_fallback("understanding")
             slots = MockNluExtractor().extract(state)
-        return enrich_travel_slots(state, slots)
+            source = "rules"
+        else:
+            source = "claude" if isinstance(resolved_extractor, LlmNluExtractor) else "rules"
+        enriched = enrich_travel_slots(state, slots)
+        note_understanding(enriched, source=source)
+        return enriched

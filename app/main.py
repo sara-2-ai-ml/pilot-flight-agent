@@ -35,11 +35,36 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         },
     )
 
+    if settings.auth_enabled and app.state.demo_user is None:
+        logger.warning(
+            "auth_not_configured",
+            extra={
+                "event": "auth_not_configured",
+                "detail": "AUTH_USERNAME / AUTH_PASSWORD are not set — nobody can sign in.",
+            },
+        )
+
     from app.agent.workers import configure_worker_registry
 
     configure_worker_registry(settings)
 
     yield
+
+
+def _configure_auth(app: FastAPI, settings: Settings) -> None:
+    """Sessions live next to the conversations; the demo account comes from the env."""
+    from app.auth.store import AuthStore
+    from app.auth.throttle import LoginThrottle
+
+    app.state.auth_store = AuthStore(settings.database)
+    app.state.login_throttle = LoginThrottle(
+        max_failures=settings.auth_max_failed_logins,
+        window_seconds=settings.auth_lockout_seconds,
+    )
+    app.state.demo_user = None
+    password = settings.auth_password.get_secret_value() if settings.auth_password else ""
+    if settings.auth_enabled and settings.auth_username and password:
+        app.state.demo_user = app.state.auth_store.ensure_user(settings.auth_username, password)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -48,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     from app.agent.state import configure_state_store
 
-    configure_state_store(resolved.state_db_path)
+    configure_state_store(resolved.database)
 
     app = FastAPI(
         title=resolved.app_name,
@@ -56,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = resolved
+    _configure_auth(app, resolved)
     origins = [origin.strip() for origin in resolved.cors_origins.split(",") if origin.strip()]
     if origins:
         app.add_middleware(

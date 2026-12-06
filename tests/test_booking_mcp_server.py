@@ -14,7 +14,7 @@ from app.tools.booking_store import BookingStore
 
 @pytest.fixture
 def store(tmp_path) -> BookingStore:
-    return BookingStore(str(tmp_path / "bookings.db"))
+    return BookingStore()
 
 
 def test_create_booking_handler_persists_record(store: BookingStore) -> None:

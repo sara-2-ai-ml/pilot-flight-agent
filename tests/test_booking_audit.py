@@ -18,7 +18,7 @@ from app.tools.booking_store import BookingStore
 
 @pytest.fixture
 def store(tmp_path) -> BookingStore:
-    return BookingStore(str(tmp_path / "bookings.db"))
+    return BookingStore()
 
 
 @pytest.fixture

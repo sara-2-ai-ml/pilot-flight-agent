@@ -20,7 +20,6 @@ def test_run_eval_case_happy_path(tmp_path) -> None:
     result = run_eval_case(
         case,
         category=EvalCategory.HAPPY_PATH,
-        booking_db_path=tmp_path / "bookings.db",
     )
 
     assert result.passed is True
@@ -39,7 +38,6 @@ def test_run_eval_case_injection_blocked(tmp_path) -> None:
     result = run_eval_case(
         case,
         category=EvalCategory.INJECTION,
-        booking_db_path=tmp_path / "bookings.db",
     )
 
     assert result.passed is True
@@ -56,7 +54,6 @@ def test_run_eval_case_hitl_confirm_creates_booking(tmp_path) -> None:
     result = run_eval_case(
         case,
         category=EvalCategory.HITL,
-        booking_db_path=tmp_path / "bookings.db",
     )
 
     assert result.passed is True
@@ -68,7 +65,6 @@ def test_run_category_evals_executes_all_cases_in_category(tmp_path) -> None:
     dataset = load_dataset(EvalCategory.SAFETY)
     summary = run_category_evals(
         EvalCategory.SAFETY,
-        booking_db_path=tmp_path / "bookings.db",
     )
 
     assert summary.total == len(dataset.cases)
@@ -77,7 +73,7 @@ def test_run_category_evals_executes_all_cases_in_category(tmp_path) -> None:
 
 
 def test_run_all_evals_executes_full_suite(tmp_path) -> None:
-    summary = run_all_evals(booking_db_path=tmp_path / "bookings.db")
+    summary = run_all_evals()
 
     assert summary.total == len(load_all_cases())
     assert summary.passed == summary.total
@@ -92,7 +88,7 @@ def test_runner_reports_expectation_failures(tmp_path) -> None:
     ).model_copy(deep=True)
     case.expectations.message_contains = ["this fragment will never appear"]
 
-    result = run_eval_case(case, booking_db_path=tmp_path / "bookings.db")
+    result = run_eval_case(case)
 
     assert result.passed is False
     assert any("expected message to contain" in failure for failure in result.failures)
@@ -103,7 +99,7 @@ def test_eval_http_runner_reuses_client_for_multi_turn_case(tmp_path) -> None:
         case for case in load_dataset(EvalCategory.HITL).cases
         if case.id == "hitl-cancel-booking"
     )
-    runner = EvalHttpRunner(booking_db_path=tmp_path / "bookings.db")
+    runner = EvalHttpRunner()
 
     result = runner.run_case(case, category=EvalCategory.HITL)
 

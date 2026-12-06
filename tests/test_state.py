@@ -3,7 +3,7 @@
 from app.agent.state import (
     AgentState,
     InMemoryStateStore,
-    SQLiteStateStore,
+    PostgresStateStore,
     create_state_for_turn,
     detect_language,
     get_state_store,
@@ -196,21 +196,20 @@ def test_get_state_store_returns_singleton() -> None:
     assert get_state_store() is get_state_store()
 
 
-def test_sqlite_store_survives_reinstantiation(tmp_path) -> None:
-    db_path = tmp_path / "conversations.db"
+def test_postgres_store_survives_reinstantiation(tmp_path) -> None:
     state = create_state_for_turn(
         conversation_id="persistent-conv",
         trace_id="trace1",
         user_message="Hello",
     )
-    SQLiteStateStore(str(db_path)).save(state)
+    PostgresStateStore().save(state)
 
-    restored = SQLiteStateStore(str(db_path)).get("persistent-conv")
+    restored = PostgresStateStore().get("persistent-conv")
 
     assert restored == state
 
 
-def test_sqlite_store_round_trip_preserves_full_agent_state(tmp_path) -> None:
+def test_postgres_store_round_trip_preserves_full_agent_state(tmp_path) -> None:
     from app.models.agent import EvaluationStatus, ReflectionRecord, ToolCallRecord
     from app.models.flight import FlightOption, FlightStatusInfo
     from app.models.planning import Plan, PlanStep, StepStatus, Worker
@@ -258,7 +257,7 @@ def test_sqlite_store_round_trip_preserves_full_agent_state(tmp_path) -> None:
     state.step_retry_counts = {"search": 1}
     state.replan_count = 1
     state.pending_question = "Continue?"
-    store = SQLiteStateStore(str(tmp_path / "state.db"))
+    store = PostgresStateStore()
 
     store.save(state)
     restored = store.get(state.conversation_id)
@@ -266,8 +265,8 @@ def test_sqlite_store_round_trip_preserves_full_agent_state(tmp_path) -> None:
     assert restored == state
 
 
-def test_sqlite_store_clear_removes_persisted_state(tmp_path) -> None:
-    store = SQLiteStateStore(str(tmp_path / "state.db"))
+def test_postgres_store_clear_removes_persisted_state(tmp_path) -> None:
+    store = PostgresStateStore()
     state = AgentState.new(conversation_id="clear-me", trace_id="trace")
     store.save(state)
 
@@ -276,10 +275,9 @@ def test_sqlite_store_clear_removes_persisted_state(tmp_path) -> None:
     assert store.get("clear-me") is None
 
 
-def test_two_sqlite_store_instances_share_conversation_state(tmp_path) -> None:
-    db_path = tmp_path / "shared.db"
-    writer = SQLiteStateStore(str(db_path))
-    reader = SQLiteStateStore(str(db_path))
+def test_two_postgres_store_instances_share_conversation_state(tmp_path) -> None:
+    writer = PostgresStateStore()
+    reader = PostgresStateStore()
     state = AgentState.new(conversation_id="shared-conv", trace_id="trace")
     state.user_message = "Shared state"
 

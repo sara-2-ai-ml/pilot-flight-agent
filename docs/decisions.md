@@ -31,7 +31,7 @@ Status key: **Accepted** — implemented and current.
 
 **Context:** Multi-turn chat needs session memory: plan progress, flight results, pending approval, tool history, and budget counters. Scattering this across request locals or worker globals makes HITL and evals unreliable.
 
-**Decision:** One `AgentState` Pydantic model per `conversation_id` holds all session data. HTTP handlers and `run_chat()` read/write through a `StateStore` interface. The application default is a SQLite store at `STATE_DB_PATH`, while `InMemoryStateStore` remains available for isolated tests and dependency injection.
+**Decision:** One `AgentState` Pydantic model per `conversation_id` holds all session data. HTTP handlers and `run_chat()` read/write through a `StateStore` interface. The application default is PostgreSQL JSONB through `DATABASE_URL`, while `InMemoryStateStore` remains available for isolated tests and dependency injection.
 
 **Consequences:**
 
@@ -49,7 +49,7 @@ Status key: **Accepted** — implemented and current.
 
 **Context:** Flight search and booking have different failure modes, permissions, and side effects. A monolithic “agent function” would mix orchestration with domain logic.
 
-**Decision:** The **coordinator** selects plan steps, enforces READ vs WRITE gates, and delegates to **workers** (`FlightWorker`, `BookingWorker`) via a shared `execute(action, state)` contract. Workers call tools only through the tool adapter — never SQLite or HTTP directly from the coordinator.
+**Decision:** The **coordinator** selects plan steps, enforces READ vs WRITE gates, and delegates to **workers** (`FlightWorker`, `BookingWorker`) via a shared `execute(action, state)` contract. Workers call tools only through the tool adapter — never the database or HTTP directly from the coordinator.
 
 **Consequences:**
 
@@ -85,7 +85,7 @@ Status key: **Accepted** — implemented and current.
 
 **Context:** Booking creation mutates persistent state and may incur real cost. Autonomous WRITE without user consent is unacceptable for a pilot booking agent.
 
-**Decision:** Tools are classified READ or WRITE in a central registry. READ actions (`search_flights`, `validate_options`) execute during `/chat`. WRITE actions (`create_booking`) **never** persist during `/chat`; the coordinator queues `pending_approval` and stops the turn. Persistence happens only after `POST /approvals/confirm`. Cancel clears approval without touching SQLite.
+**Decision:** Tools are classified READ or WRITE in a central registry. READ actions (`search_flights`, `validate_options`) execute during `/chat`. WRITE actions (`create_booking`) **never** persist during `/chat`; the coordinator queues `pending_approval` and stops the turn. Persistence happens only after `POST /approvals/confirm`. Cancel clears approval without creating a booking row.
 
 **Consequences:**
 
@@ -151,13 +151,13 @@ Status key: **Accepted** — implemented and current.
 
 ---
 
-## ADR-009 — SQLite for booking persistence
+## ADR-009 — PostgreSQL for durable application state
 
 **Status:** Accepted
 
-**Context:** The pilot needs durable bookings, audit history, and idempotent writes without operating a separate database service.
+**Context:** The pilot needs durable users, sessions, owned conversations, bookings, audit history, JSONB state, and idempotent writes.
 
-**Decision:** Store bookings in SQLite at `BOOKING_DB_PATH` (default `data/bookings.db`). Booking service handles create with audit logging. Schema and migrations stay minimal for the pilot scope.
+**Decision:** Store all durable application data in PostgreSQL configured by `DATABASE_URL`. SQLAlchemy Core defines the schema and Alembic applies migrations. Tests require a separate `TEST_DATABASE_URL` whose database name contains `test`.
 
 **Consequences:**
 
@@ -211,7 +211,7 @@ Status key: **Accepted** — implemented and current.
 
 **Context:** Unit tests alone do not prove end-to-end behavior across guards, loop, HITL, and persistence. Eval cases need repeatable runs without cross-case pollution.
 
-**Decision:** `evals/runners/http_runner.py` drives the live FastAPI app via HTTP. Each case gets its own SQLite file (`{case.id}.db`), syncs `BOOKING_DB_PATH`, and disables rate limits for throughput. Metrics score outcome, trajectory, and safety per case; regression gate enforces minimum scores on a curated set.
+**Decision:** `evals/runners/http_runner.py` drives the FastAPI app through its HTTP boundary. Cases use isolated conversation IDs in the disposable PostgreSQL test database and disable rate limits for throughput. Metrics score outcome, trajectory, and safety per case; the regression gate enforces minimum scores on a curated set.
 
 **Consequences:**
 
@@ -245,8 +245,8 @@ Status key: **Accepted** — implemented and current.
 
 | Topic | Rationale |
 |-------|-----------|
-| Redis / Postgres session store | SQLite provides durable, shared single-host state; ADR-002 keeps the interface swappable if multi-host coordination is later required |
-| OAuth / user accounts | Single-tenant demo; rate limits use IP + conversation ID |
+| Redis-backed ephemeral controls | PostgreSQL is authoritative; rate limits and circuit-breaker state remain process-local |
+| OAuth / external identity provider | HttpOnly session auth and ownership are implemented, but provisioning remains a single demo account |
 | Autonomous WRITE after risk scoring | Explicit HITL chosen for trust and auditability (ADR-005) |
 | Multi-agent planner swarm | Single planner + workers meets scope and eval stability |
 

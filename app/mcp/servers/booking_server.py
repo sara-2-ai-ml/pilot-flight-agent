@@ -15,7 +15,7 @@ from app.mcp.servers.resources import BOOKING_HELP
 mcp = FastMCP(
     "Booking",
     instructions=(
-        "Provides booking persistence tools backed by the local SQLite store: "
+        "Provides booking persistence tools backed by the PostgreSQL store: "
         "create, get, and cancel bookings."
     ),
 )

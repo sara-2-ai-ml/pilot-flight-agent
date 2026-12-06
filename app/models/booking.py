@@ -49,3 +49,10 @@ class BookingState(BaseModel):
     passenger: str | None = None
     booking_id: str | None = None
     status: BookingStatus = BookingStatus.NONE
+    # Choices made in conversation before the approval card exists.
+    outbound_choice: str | None = None
+    return_choice: str | None = None
+    # Names for the tickets, one per traveler, in order.
+    passengers: list[str] = Field(default_factory=list)
+    return_flight: str | None = None
+    return_booking_id: str | None = None

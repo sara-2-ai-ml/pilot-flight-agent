@@ -11,6 +11,7 @@ from app.agent.state import AgentState
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.core.tracing import trace_span
+from app.core.turn_insights import note_fallback, note_plan
 from app.models.planning import Plan, PlanStatus, PlanStep, Worker
 from app.tools.flight_service import parse_flight_number, parse_route
 
@@ -498,7 +499,11 @@ def ensure_plan(
                 "planner_llm_unavailable_fallback",
                 extra={"event": "planner_llm_unavailable_fallback", "issue": str(exc)},
             )
+            note_fallback("planning")
             plan = MockPlanner().create_plan(state)
+            note_plan(source="rules")
+        else:
+            note_plan(source="claude" if isinstance(resolved_planner, LlmPlanner) else "rules")
         plan = expand_route_plan_to_booking(state, plan)
         plan = coerce_plan_for_intent(state, plan)
     assign_plan_to_state(state, plan)

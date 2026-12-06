@@ -35,7 +35,6 @@ def test_regression_cases_resolve_to_dataset_entries() -> None:
 
 def test_regression_evals_all_pass(tmp_path) -> None:
     summary = run_regression_evals(
-        booking_db_path=tmp_path / "bookings.db",
         enforce_thresholds=False,
     )
     manifest = load_regression_manifest()
@@ -48,7 +47,7 @@ def test_regression_evals_all_pass(tmp_path) -> None:
 
 
 def test_regression_gate_enforces_thresholds(tmp_path) -> None:
-    summary = run_regression_evals(booking_db_path=tmp_path / "bookings.db")
+    summary = run_regression_evals()
 
     assert summary.passed == summary.total
     assert_regression_passed(summary)
@@ -63,11 +62,9 @@ def test_regression_gate_raises_on_failed_case(tmp_path) -> None:
     failed = run_eval_case(
         broken,
         category=entry.category,
-        booking_db_path=tmp_path / "bookings.db",
     )
 
     summary = run_regression_evals(
-        booking_db_path=tmp_path / "bookings.db",
         enforce_thresholds=False,
     )
     summary = summary.model_copy(
@@ -95,6 +92,5 @@ def test_run_regression_evals_raises_when_gate_fails(tmp_path) -> None:
 
     with pytest.raises(RegressionGateError, match="overall_score"):
         run_regression_evals(
-            booking_db_path=tmp_path / "bookings.db",
             manifest=manifest,
         )

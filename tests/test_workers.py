@@ -16,7 +16,7 @@ from app.tools.booking_store import BookingStore
 
 
 def _direct_adapter(tmp_path) -> DirectToolAdapter:
-    store = BookingStore(str(tmp_path / "bookings.db"))
+    store = BookingStore()
     settings = Settings(flight_api_use_mock=True)
     return DirectToolAdapter(
         settings=settings,
@@ -170,9 +170,8 @@ def test_booking_worker_isolated_requires_selected_flight() -> None:
 
 
 def test_booking_worker_isolated_persists_to_store(tmp_path) -> None:
-    db_path = tmp_path / "bookings.db"
-    store = BookingStore(str(db_path))
-    settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
+    store = BookingStore()
+    settings = Settings(flight_api_use_mock=True)
     adapter = DirectToolAdapter(
         settings=settings,
         booking_service=BookingService(store=store, settings=settings),

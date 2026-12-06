@@ -4,7 +4,7 @@ System design for the Pilot Flight Agent — aligned with the current codebase.
 
 ## Overview
 
-The system is a **stateful agentic flight booking API**. Users send natural-language messages in English or Albanian. The runtime plans structured steps, delegates to domain workers, evaluates each step, and returns a response. **Write operations** (booking creation) require explicit human approval before any SQLite write.
+The system is a **stateful agentic flight booking API**. Authenticated users send natural-language messages in English or Albanian. The runtime plans structured steps, delegates to domain workers, evaluates each step, and returns a response. **Write operations** (booking creation) require explicit human approval before any PostgreSQL write.
 
 Design goals:
 
@@ -19,16 +19,16 @@ Design goals:
 ```mermaid
 flowchart TB
     User["User (EN / SQ)"]
-    API["FastAPI API\n/chat · /approvals · /health"]
+    API["FastAPI API\nauth · chat · history · trips\napprovals · checkout · health"]
     Guards["Guardrails\ninput · rate limit · output · PII"]
     Loop["Agent loop\nplan · execute · evaluate"]
     Coord["Coordinator\nstep selection · HITL gate"]
     Workers["Workers\nflight · booking"]
     Adapter["Tool adapter\ndirect | mcp"]
     FlightSvc["Flight services\nmock / Lufthansa API"]
-    BookingSvc["Booking service\nSQLite + audit"]
+    BookingSvc["Booking service\nPostgreSQL + audit"]
     MCP["MCP servers\nstdio subprocesses"]
-    Store["SQLite\nAgentState store"]
+    Store["PostgreSQL\nusers + sessions + AgentState"]
 
     User -->|HTTP| API
     API --> Guards
@@ -88,7 +88,7 @@ sequenceDiagram
     participant Chat as POST /chat
     participant State as AgentState
     participant Approve as POST /approvals/confirm
-    participant DB as SQLite bookings
+    participant DB as PostgreSQL
 
     C->>Chat: Find flights TIA to FRA
     Chat->>State: search + validate complete
@@ -100,7 +100,7 @@ sequenceDiagram
     Approve-->>C: booking id
 ```
 
-Cancel via `POST /approvals/cancel` clears approval state and skips the booking step without touching SQLite.
+Cancel via `POST /approvals/cancel` clears approval state and skips the booking step without creating a booking row.
 
 ## Agent runtime
 
@@ -112,7 +112,7 @@ Cancel via `POST /approvals/cancel` clears approval state and skips the booking 
 | **Evaluator** | `app/agent/reflection.py` | After each step: CONTINUE, RETRY, REPLAN, ASK_USER, FAIL |
 | **Replanning** | `app/agent/replanning.py` | Replace plan when evaluator requests REPLAN |
 | **Budget** | `app/agent/budget.py` | Iteration, tool, LLM, token, latency limits |
-| **State store** | `app/agent/state.py` | Persistent SQLite `AgentState` per `conversation_id`; in-memory implementation for tests |
+| **State store** | `app/agent/state.py` | Persistent PostgreSQL `AgentState` per owned `conversation_id`; in-memory implementation for isolated tests |
 
 ### Default flight plan
 
@@ -138,7 +138,7 @@ The coordinator runs READ steps immediately. The booking step sets `pending_appr
 
 ## Workers and tools
 
-Workers implement a shared contract in `app/agent/workers/base.py` and call a **tool adapter** — never raw HTTP or SQLite directly from the coordinator.
+Workers implement a shared contract in `app/agent/workers/base.py` and call a **tool adapter** — never raw HTTP or the database directly from the coordinator.
 
 | Worker | Actions | Permission |
 |--------|---------|------------|
@@ -167,11 +167,18 @@ MCP servers live under `app/mcp/servers/` (`lufthansa_server`, `booking_server`)
 | History | `tool_history`, `reflection_history` |
 | Budget | `step_retry_counts`, `replan_count`, token/LLM counters |
 
-State persists in a dedicated SQLite database configured by `STATE_DB_PATH`. HTTP handlers and `run_chat()` share the same store via `get_state_store()`; `InMemoryStateStore` remains available for isolated tests.
+State persists as JSONB in PostgreSQL configured by `DATABASE_URL`. HTTP handlers and `run_chat()` share the same store via `get_state_store()`; `InMemoryStateStore` remains available for isolated tests. Authentication sessions, ownership, bookings, and audit rows use the same migrated schema.
 
 ## Security architecture
 
 Guards run at the **API boundary** (`app/guardrails/chain.py`), before and after the agent loop.
+
+**Identity and ownership**
+
+1. `POST /auth/login` verifies the configured pilot account and sets an HttpOnly session cookie.
+2. `require_user()` protects every endpoint except `/health` and login.
+3. `authorize_conversation()` binds chat, approvals, checkout, history, and trips to `owner_id`.
+4. Missing and foreign conversation or booking IDs both return `404` to prevent enumeration.
 
 **Inbound (`POST /chat`)**
 
@@ -190,7 +197,7 @@ Guards run at the **API boundary** (`app/guardrails/chain.py`), before and after
 - Permission registry in `app/guardrails/permissions.py` (READ vs WRITE)
 - WRITE actions require `pending_approval` + `/approvals/confirm`
 - Idempotent booking writes via `idempotency_key` (`app/core/idempotency.py`)
-- Booking audit trail in SQLite (`app/tools/booking_audit.py`)
+- Booking audit trail in PostgreSQL (`app/tools/booking_audit.py`)
 
 See [guardrails.md](guardrails.md) and [threat-model.md](threat-model.md) for detail.
 
@@ -223,12 +230,21 @@ Failed external calls map to user-safe messages; circuit-open failures surface a
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/health` | Liveness |
+| `POST` | `/auth/login` | Create an HttpOnly login session |
+| `POST` | `/auth/logout` | Revoke the current session |
+| `GET` | `/auth/me` | Read the authenticated identity |
 | `POST` | `/chat` | User message → agent turn |
 | `GET` | `/approvals/pending` | Read structured approval payload |
 | `POST` | `/approvals/confirm` | Execute approved WRITE |
 | `POST` | `/approvals/cancel` | Abort pending WRITE |
+| `POST` | `/checkout/complete` | Complete mock checkout and the approved booking |
+| `GET` | `/conversations` | List the signed-in user's conversations |
+| `GET` | `/conversations/{id}` | Reopen messages and trip context |
+| `DELETE` | `/conversations/{id}` | Delete one owned conversation |
+| `GET` | `/trips` | List confirmed owned trips |
+| `POST` | `/trips/{booking_id}/cancel` | Cancel one owned trip |
 
-Routers: `app/api/router.py` aggregates `health`, `chat`, and `approvals`.
+Routers: `app/api/router.py` aggregates health, auth, conversations/trips, chat, approvals, and checkout.
 
 ## Evaluations
 
@@ -251,13 +267,15 @@ app/
 ├── api/                 HTTP routers (thin handlers)
 ├── agent/               Loop, coordinator, planning, reflection, workers
 ├── guardrails/          Input/output guards, permissions, approval
-├── tools/               Flight/booking services, adapters, SQLite store
+├── auth/                Password hashing, session store, login throttling
+├── db/                  PostgreSQL engine, schema, migrations, upserts
+├── tools/               Flight/booking services and adapters
 ├── mcp/                 MCP client, stdio transport, servers
 ├── core/                Logging, tracing, metrics, retry, circuit breaker
 └── models/              Pydantic domain models
 
 evals/                   Datasets, runners, metrics, reports
-tests/                   Pytest suite (452+ tests)
+tests/                   Pytest suite (747 tests)
 docs/                    Architecture, ADRs, guardrails, threat model
 ```
 

@@ -1,6 +1,5 @@
 """WRITE tool approval queue tests — Phase 7.3."""
 
-import sqlite3
 from unittest.mock import MagicMock
 
 from app.agent.coordinator import execute_step, select_current_step
@@ -11,6 +10,7 @@ from app.config import Settings
 from app.guardrails.approval import APPROVAL_STATUS, build_create_booking_approval
 from app.models.booking import BookingStatus
 from app.models.planning import PlanStatus, StepStatus, Worker
+from tests.db_helpers import row_count
 
 
 def test_build_create_booking_approval_includes_flight_context() -> None:
@@ -65,10 +65,9 @@ def test_execute_step_queues_create_booking_without_calling_worker() -> None:
     assert state.tool_history[-1].status == APPROVAL_STATUS
 
 
-def test_run_chat_queues_booking_without_sqlite_write(tmp_path) -> None:
-    db_path = tmp_path / "bookings.db"
+def test_run_chat_queues_booking_without_booking_write(tmp_path) -> None:
     store = InMemoryStateStore()
-    settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
+    settings = Settings(flight_api_use_mock=True)
 
     state, message = run_chat(
         user_message="Book flights TIA to FRA on 2027-09-15",
@@ -85,9 +84,7 @@ def test_run_chat_queues_booking_without_sqlite_write(tmp_path) -> None:
     assert state.booking.status == BookingStatus.NONE
     assert state.plan.status == PlanStatus.IN_PROGRESS
     assert state.plan.steps[2].status == StepStatus.IN_PROGRESS
-    with sqlite3.connect(str(db_path)) as conn:
-        count = conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
-    assert count == 0
+    assert row_count() == 0
 
 
 def test_run_chat_leaves_plan_in_progress_until_booking_confirmed() -> None:

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.core import clock
+from app.core.airport_time import flight_duration_minutes
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -26,6 +27,24 @@ class FlightOption(BaseModel):
     departure_time: str
     arrival_time: str
     carrier: str = "LH"
+    # Fare per traveler. Mock mode prices every option; live schedule APIs carry no
+    # fares, so these stay None and the app says so instead of inventing one.
+    price: float | None = None
+    currency: str | None = None
+    # Real flying time. Schedule times are local to each airport, so the duration is
+    # worked out with both airports' time zones (None when a zone is unknown).
+    duration_minutes: int | None = None
+
+    @model_validator(mode="after")
+    def fill_duration(self) -> "FlightOption":
+        if self.duration_minutes is None:
+            self.duration_minutes = flight_duration_minutes(
+                origin=self.origin,
+                destination=self.destination,
+                departure_time=self.departure_time,
+                arrival_time=self.arrival_time,
+            )
+        return self
 
     @classmethod
     def from_lufthansa_flight(cls, flight: dict[str, Any]) -> FlightOption | None:

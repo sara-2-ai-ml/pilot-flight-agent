@@ -1,6 +1,5 @@
 """Booking idempotency tests — Phase 9.4."""
 
-import sqlite3
 
 import pytest
 
@@ -10,6 +9,7 @@ from app.mcp.servers.booking_handlers import create_booking_handler
 from app.models.booking import BookingRecord, BookingStatus
 from app.tools.booking_service import BookingService
 from app.tools.booking_store import BookingStore
+from tests.db_helpers import row_count
 
 
 def test_build_booking_idempotency_key_is_deterministic() -> None:
@@ -46,9 +46,8 @@ def test_create_idempotent_returns_existing_booking(store: BookingStore) -> None
     assert replayed.idempotency_key == key
 
 
-def test_create_booking_handler_retries_create_one_sqlite_row(tmp_path) -> None:
-    db_path = tmp_path / "bookings.db"
-    store = BookingStore(str(db_path))
+def test_create_booking_handler_retries_create_one_row(tmp_path) -> None:
+    store = BookingStore()
 
     first = create_booking_handler(
         conversation_id="conv1",
@@ -69,14 +68,11 @@ def test_create_booking_handler_retries_create_one_sqlite_row(tmp_path) -> None:
     assert second["idempotent_replay"] is True
     assert second["booking_id"] == first["booking_id"]
 
-    with sqlite3.connect(db_path) as conn:
-        count = conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
-
-    assert count == 1
+    assert row_count() == 1
 
 
 def test_booking_service_retry_leaves_single_row(tmp_path) -> None:
-    store = BookingStore(str(tmp_path / "bookings.db"))
+    store = BookingStore()
     service = BookingService(store=store)
     state = AgentState.new(conversation_id="conv1", trace_id="trace1")
     state.user_message = "Book flight LH001 for Ana Krasniqi"
@@ -89,12 +85,9 @@ def test_booking_service_retry_leaves_single_row(tmp_path) -> None:
     assert second.success is True
     assert "Returning existing booking" in second.message
 
-    with sqlite3.connect(tmp_path / "bookings.db") as conn:
-        count = conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
-
-    assert count == 1
+    assert row_count() == 1
 
 
 @pytest.fixture
 def store(tmp_path) -> BookingStore:
-    return BookingStore(str(tmp_path / "bookings.db"))
+    return BookingStore()

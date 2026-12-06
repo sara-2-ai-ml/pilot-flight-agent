@@ -7,6 +7,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Protocol
 
 from app.core import clock
+from app.core.airport_time import local_arrival
 from app.config import FlightApiProvider, Settings, get_settings
 from app.models.flight import FlightOption, FlightStatusInfo
 
@@ -63,6 +64,31 @@ def _mock_block_minutes(origin: str, destination: str) -> int:
     return max(45, int(round(minutes / 5) * 5))
 
 
+MOCK_CURRENCY = "EUR"
+
+
+def mock_fare(*, block_minutes: int, departure: datetime) -> float:
+    """Deterministic demo fare per traveler, shaped like real pricing.
+
+    Longer flights cost more, evening departures are in higher demand, and fares
+    climb as the travel date gets close. Prices end in 9, as airlines like.
+    """
+    base = 39 + block_minutes * 0.62
+    hour = departure.hour
+    demand = 0.92 if hour < 9 else (1.0 if hour < 15 else 1.12)
+    days_ahead = (departure.date() - clock.today()).days
+    if days_ahead < 7:
+        urgency = 1.35
+    elif days_ahead < 21:
+        urgency = 1.12
+    elif days_ahead < 60:
+        urgency = 1.0
+    else:
+        urgency = 0.94
+    raw = base * demand * urgency
+    return float(int(raw // 10) * 10 + 9)
+
+
 def mock_flight_options(
     *,
     origin: str,
@@ -83,7 +109,7 @@ def mock_flight_options(
     options: list[FlightOption] = []
     for index, (hour, minute) in enumerate(_MOCK_DEPARTURE_SLOTS, start=1):
         departure = datetime.combine(base_day, time(hour, minute)) + timedelta(minutes=route_shift)
-        arrival = departure + timedelta(minutes=block)
+        arrival = local_arrival(departure, origin=origin, destination=destination, block_minutes=block)
         options.append(
             FlightOption(
                 id=f"LH{number_base + index:03d}",
@@ -91,6 +117,8 @@ def mock_flight_options(
                 destination=destination,
                 departure_time=departure.strftime("%Y-%m-%dT%H:%M"),
                 arrival_time=arrival.strftime("%Y-%m-%dT%H:%M"),
+                price=mock_fare(block_minutes=block, departure=departure),
+                currency=MOCK_CURRENCY,
             ),
         )
     return options

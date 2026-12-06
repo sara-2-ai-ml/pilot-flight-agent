@@ -8,7 +8,7 @@ from app.tools.booking_store import BookingStore, BookingStoreError
 
 @pytest.fixture
 def store(tmp_path) -> BookingStore:
-    return BookingStore(str(tmp_path / "bookings.db"))
+    return BookingStore()
 
 
 def _sample_record(*, booking_id: str = "BK-TEST001") -> BookingRecord:

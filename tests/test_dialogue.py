@@ -251,14 +251,13 @@ def test_resolver_reports_ambiguity_instead_of_guessing() -> None:
         (FlightReference(flight_id="LH999"), "not_found"),
         (FlightReference(departure_time="23:00"), "not_found"),
         (FlightReference(position=7), "not_found"),
-        (FlightReference(superlative="cheapest"), "no_prices"),
     ],
 )
 def test_resolver_rejects_references_that_match_nothing(reference: FlightReference, status: str) -> None:
     assert resolve_flight_reference(_state_with_results(""), reference).status == status
 
 
-def test_resolver_knows_return_leg_ids_are_not_bookable_yet() -> None:
+def test_resolver_finds_return_leg_ids() -> None:
     state = _state_with_results("")
     state.flight_search.return_results = [
         FlightOption(
@@ -269,7 +268,9 @@ def test_resolver_knows_return_leg_ids_are_not_bookable_yet() -> None:
             arrival_time=f"{_date(37)}T09:25",
         ),
     ]
-    assert resolve_flight_reference(state, FlightReference(flight_id="LH011")).status == "return_leg"
+    resolved = resolve_flight_reference(state, FlightReference(flight_id="LH011"))
+    assert (resolved.status, resolved.leg) == ("ok", "return")
+    assert resolved.option is not None and resolved.option.id == "LH011"
 
 
 def test_resolver_picks_the_unique_shortest_flight() -> None:
@@ -350,10 +351,17 @@ def test_question_is_answered_from_the_list_without_searching_again(chat: _Chat)
     assert chat.held_flight is None
 
 
-def test_cheapest_is_answered_honestly(chat: _Chat) -> None:
-    reply = chat.say("book the cheapest")
-    assert chat.held_flight is None
-    assert "price" in reply.lower()
+def test_cheapest_books_the_lowest_fare(chat: _Chat) -> None:
+    fares = {option.id: option.price for option in chat.state.flight_search.results}
+    cheapest = min(fares, key=fares.get)
+    chat.say("book the cheapest")
+    assert chat.held_flight == cheapest
+
+
+def test_without_fares_cheapest_is_answered_honestly() -> None:
+    state = _state_with_results("book the cheapest")  # schedule-only options: no prices
+    resolved = resolve_flight_reference(state, FlightReference(superlative="cheapest"))
+    assert resolved.status == "no_prices"
 
 
 def test_explicit_new_date_searches_again(chat: _Chat) -> None:
@@ -406,7 +414,7 @@ def test_albanian_conversation_gets_albanian_replies() -> None:
     conversation = _Chat()
     conversation.say(f"Dua fluturime nga Tirana në Frankfurt më {_date()}")
     reply = conversation.say("sa kushton?")
-    assert "çmimet" in reply
+    assert "Çmimet" in reply and "€" in reply
 
 
 # ---------------------------------------------------------------------------

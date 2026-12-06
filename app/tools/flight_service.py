@@ -140,6 +140,13 @@ def _filter_flight_options(state: AgentState, options: list) -> list:
     return filtered
 
 
+def _fare(option) -> str:
+    from app.guardrails.approval import format_money
+
+    price = format_money(option.price, option.currency)
+    return f" · {price}" if price else ""
+
+
 def format_flight_results_message(state: AgentState, *, source: str) -> str:
     """Build a user-facing list of flight options after search."""
     options = state.flight_search.results
@@ -179,7 +186,7 @@ def format_flight_results_message(state: AgentState, *, source: str) -> str:
         departure = _format_departure_time(option.departure_time)
         arrival = _format_departure_time(option.arrival_time)
         lines.append(
-            f"{index}. **{option.id}** — departs {departure}, arrives {arrival} ({option.carrier})",
+            f"{index}. **{option.id}** — departs {departure}, arrives {arrival} ({option.carrier}){_fare(option)}",
         )
 
     return_options = state.flight_search.return_results
@@ -189,7 +196,7 @@ def format_flight_results_message(state: AgentState, *, source: str) -> str:
             departure = _format_departure_time(option.departure_time)
             arrival = _format_departure_time(option.arrival_time)
             lines.append(
-                f"{index}. **{option.id}** — departs {departure}, arrives {arrival} ({option.carrier})",
+                f"{index}. **{option.id}** — departs {departure}, arrives {arrival} ({option.carrier}){_fare(option)}",
             )
 
     lines.extend(

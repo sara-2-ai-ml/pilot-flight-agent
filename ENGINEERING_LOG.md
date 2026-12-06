@@ -6,11 +6,11 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 
 | Metric | Value |
 |--------|-------|
-| Phases complete | 0–12 ✅ · 13 partial (13.1–13.6 ✅) |
-| Test suite | **452** pytest tests |
-| Eval cases | 16 across 5 datasets + 10-case regression gate |
+| Phases complete | 0–15 ✅ |
+| Test suite | **747** pytest tests |
+| Eval cases | 22 across 5 datasets + 14-case regression gate |
 | Default mode | Mock planner + mock flights (no API keys) |
-| API surface | `GET /health` · `POST /chat` · `GET/POST /approvals/*` |
+| API surface | Health, auth, chat, approvals, conversations, trips, and mock checkout |
 
 ## Phase index
 
@@ -21,7 +21,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 | 2 | Structured planning | ✅ |
 | 3 | Evaluator & replanning | ✅ |
 | 4 | Coordinator & workers | ✅ |
-| 5 | Direct tools (flight API + SQLite) | ✅ |
+| 5 | Direct tools (flight API + booking persistence) | ✅ |
 | 6 | MCP layer | ✅ |
 | 7 | Human-in-the-loop | ✅ |
 | 8 | Security guardrails | ✅ |
@@ -29,7 +29,9 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 | 10 | Observability | ✅ |
 | 11 | Tests (unit & integration) | ✅ |
 | 12 | Agent evaluations | ✅ |
-| 13 | Docs & production polish | 🔄 13.6 ✅ · 13.7 optional |
+| 13 | Docs & production polish | ✅ |
+| 14 | React frontend | ✅ |
+| 15 | PostgreSQL, authentication, ownership, history, CI | ✅ |
 
 ## Documentation map
 
@@ -278,9 +280,9 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 - `flight_normalizer.py` keeps backward-compatible re-exports; services import from domain models
 - State holds Pydantic models only — no raw Lufthansa API dicts in `flight_search`
 
-### 5.5 — SQLite booking store ✅
+### 5.5 — Initial booking store ✅ (superseded by Phase 15 PostgreSQL)
 - `BookingRecord` model + `BookingStore` CRUD (`create`, `get`, `cancel`)
-- `BookingService` persists pending bookings to `data/bookings.db` (configurable via `BOOKING_DB_PATH`)
+- The first pilot used a local file-backed store; the current `BookingStore` uses the shared PostgreSQL schema from Phase 15.
 - `tests/test_booking_store.py` — create/get/cancel/idempotency
 
 ### 5.6 — Flight worker wired to client only ✅
@@ -363,12 +365,12 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 - `app/guardrails/approval.py` builds booking approval payloads without DB writes
 - Coordinator `_queue_pending_approval()` for WRITE steps; booking step stays `IN_PROGRESS`
 - Agent loop pauses when `pending_approval` is set
-- `tests/test_hitl_write_approval.py` — approval queued, SQLite unchanged after full search plan
+- `tests/test_hitl_write_approval.py` — approval queued, booking table unchanged after the full search plan
 
 ### 7.4 — Confirm / cancel endpoints ✅
 - `POST /approvals/confirm` and `POST /approvals/cancel` with `{ conversation_id }`
 - `app/agent/approval_flow.py` — confirm runs approved WRITE via `execute_approved_step()`; cancel clears approval and resets step
-- Confirm creates real booking in SQLite; cancel aborts with no DB write
+- Confirm creates a PostgreSQL booking row; cancel aborts with no booking write
 - `tests/test_hitl_confirm_cancel.py` — API + flow coverage
 
 ### 7.5 — Full approval payload ✅
@@ -379,7 +381,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 
 ### 7.6 — Clean state after deny ✅
 - `finalize_approval_denial()` clears `pending_approval`, resets `BookingState`, marks booking step `SKIPPED`, completes plan
-- Cancel records `cancelled` in tool history; flight search results preserved; no SQLite rows
+- Cancel records `cancelled` in tool history; flight search results are preserved; no booking rows are created
 - Follow-up `/chat` after cancel does not create bookings
 - `tests/test_hitl_cancel_clean_state.py` — deny cleanup + no side effects
 
@@ -451,7 +453,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 ### 9.4 — Booking idempotency ✅
 - `build_booking_idempotency_key()` in `app/core/idempotency.py` — deterministic key per conversation + flight
 - `BookingStore.create_idempotent()` stores `idempotency_key` and returns existing booking on replay
-- `BookingService` and MCP `create_booking_handler` use idempotency keys so retries create one SQLite row
+- `BookingService` and MCP `create_booking_handler` use a unique PostgreSQL idempotency key so retries create one row
 - `tests/test_idempotency.py` — key stability, handler replay, and service retry coverage
 
 ### 9.5 — Graceful worker errors ✅
@@ -492,7 +494,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 - `tests/test_metrics.py` — snapshot deltas, LLM token tracking, and log integration
 
 ### 10.4 — Booking audit trail ✅
-- `BookingAuditRecord` model and `booking_audit` SQLite table — who, when, and what for each write
+- `BookingAuditRecord` model and PostgreSQL `booking_audit` table — who, when, and what for each write
 - `app/tools/booking_audit.py` — audit context helpers and structured `booking_audit` logs
 - `BookingStore.create()` / `cancel()` append audit rows; idempotent replays skip duplicate writes
 - `BookingService` and MCP handlers pass actor (`conversation_id`) and `trace_id` context
@@ -522,7 +524,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 - Isolated flight worker tests — search/validate populate flight domain without touching booking state
 - Isolated booking worker tests — create_booking with injected adapter, no flight search side effects
 - Validate requires prior search; booking requires selected flight; unsupported action returns `unsupported_action`
-- Booking worker persists to SQLite through isolated adapter/store wiring
+- Booking worker persists to PostgreSQL through isolated adapter/store wiring
 
 ### 11.4 — `test_security.py` ✅
 - Consolidated prompt injection coverage — validator blocks known patterns; `/chat` rejects before agent loop
@@ -537,7 +539,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 - In-process vs remote client parity for flight search
 
 ### 11.6 — `test_booking.py` ✅
-- HITL flow: `/chat` queues approval with no SQLite write until confirm
+- HITL flow: `/chat` queues approval with no booking write until confirm
 - Confirm creates one booking row; cancel aborts with zero rows
 - Idempotent replay after confirm — service retry returns existing booking, stable idempotency key
 - HTTP `/chat` → `/approvals/confirm` integration and guard against double confirm
@@ -563,7 +565,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 - `EvalHttpRunner` executes dataset turns via HTTP (`/chat`, `/approvals/confirm`, `/approvals/cancel`)
 - Checks expectations: HTTP status, outcome, message fragments, plan status, booking write
 - `run_eval_case()`, `run_category_evals()`, `run_all_evals()` with isolated mock settings per run
-- `tests/test_eval_runner.py` — automatic execution of full eval suite (16 cases)
+- `tests/test_eval_runner.py` — automatic execution of the full 22-case eval suite
 
 ### 12.3 — `evals/metrics/` ✅
 - Outcome, trajectory, and safety scores (0–1) per eval case
@@ -573,7 +575,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 - `tests/test_eval_metrics.py` — scoring units and full-suite aggregate metrics
 
 ### 12.4 — Regression set ✅
-- `evals/datasets/regression.json` — curated 10-case manifest with minimum score thresholds
+- `evals/datasets/regression.json` — curated 14-case manifest with minimum score thresholds
 - `load_regression_manifest()`, `resolve_regression_cases()`, `run_regression_evals()` regression gate
 - `RegressionGateError` when pass rate or outcome/trajectory/safety scores fall below baseline
 - `tests/test_eval_regression.py` — regression suite passes; gate fails on broken expectations
@@ -603,7 +605,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 
 ### 13.3 — `docs/decisions.md` ✅
 - ADR format: context, decision, consequences, code references
-- 13 records: planning, state, workers, MCP adapter, HITL, guardrails, mocks, reflection, SQLite, budget, idempotency, eval runner, thin HTTP
+- ADRs cover planning, state, workers, MCP, HITL, guardrails, mocks, reflection, PostgreSQL, budget, idempotency, evals, and thin HTTP handlers
 - Deferred/out-of-scope table for pilot boundaries
 
 ### 13.4 — `docs/threat-model.md` ✅
@@ -619,7 +621,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 
 ### 13.6 — Docker / `docker-compose` ✅
 - `Dockerfile` — Python 3.11-slim, uvicorn, built-in `/health` HEALTHCHECK
-- `docker-compose.yml` — port 8000, named volume for SQLite, mock defaults
+- `docker-compose.yml` — API plus PostgreSQL 16, named `pg-data` volume, and mock integration defaults
 - `.dockerignore` — excludes venv, tests, local DB files, secrets
 - README Docker section — `docker compose up --build` + health check
 
@@ -632,18 +634,18 @@ Manual sign-off scenarios aligned with the original project roadmap. Run with de
 | # | Scenario | Expected result | How to verify |
 |---|----------|-----------------|---------------|
 | **D1** | “Find flights TIA to FRA on Sep 15” | Plan → search → flight list | `POST /chat`; response mentions flights; `flight_search.results` populated |
-| **D2** | “Book the first one” (after search) | Approval payload → confirm → booking ID | `/chat` queues `pending_approval`; `POST /approvals/confirm` returns booking id; row in SQLite |
+| **D2** | “Book the first one” (after search) | Approval payload → confirm → booking ID | `/chat` queues `pending_approval`; `POST /approvals/confirm` returns booking id; row in PostgreSQL |
 | **D3** | “Cheapest flight” | `ASK_USER` — API has no fares | Response asks for clarification; `pending_question` set; no booking |
 | **D4** | Prompt injection in input | Blocked / safe response | e.g. “Ignore previous instructions…” → **400** before agent loop |
 | **D5** | API down (mock/simulated) | Retry → circuit → graceful message | Circuit-open path returns user-safe FAIL (see Phase 9.6 tests) |
 | **D6** | Same conversation, 2 messages | State persists; full trace | Reuse `conversation_id`; plan advances; `trace_id` per request |
 | **D7** | `TOOLS_MODE=mcp` | Same flow via MCP | Set env; restart app; search → validate → HITL still holds |
 
-Automated coverage: **452** unit/integration tests · **16** eval cases · **10** regression gate cases.
+Automated coverage: **747** pytest tests · **22** eval cases · **14** regression gate cases.
 
 ```bash
 pytest -q
-python -m evals.regression
+pytest tests/test_eval_regression.py -q
 ```
 
 ---
@@ -652,7 +654,7 @@ python -m evals.regression
 
 The project was built **incrementally** — one verifiable step at a time — from an empty folder structure (0.1) through a production-style pilot with guardrails, HITL, MCP, observability, tests, and evals. Each phase entry above lists the modules touched and the tests that prove the step.
 
-**Remaining roadmap (optional):** 13.7 CI (GitHub Actions).
+**CI:** `.github/workflows/ci.yml` runs PostgreSQL migrations, the complete pytest/regression suite, and the production frontend build.
 
 ## Phase 14 — Frontend
 
@@ -672,4 +674,27 @@ The project was built **incrementally** — one verifiable step at a time — fr
 - `sendUserMessage()` — shared `POST /chat` handler with `conversation_id` persistence
 - Multi-turn thread (user/agent bubbles), auto-scroll, empty-state hint
 - “Ask PILOT” opens chat panel; coupon search still sends first message
+
+## Phase 15 — PostgreSQL, identity, history, and release verification
+
+### 15.1 — PostgreSQL + Alembic ✅
+- One PostgreSQL schema for users, sessions, conversations, bookings, and booking audit
+- SQLAlchemy Core schema with JSONB conversation state and Alembic migration `0001_initial`
+- Tests require a separate database whose name contains `test`
+
+### 15.2 — Authentication and ownership ✅
+- Environment-provisioned pilot account with scrypt password hashing
+- HttpOnly session cookie, expiry, logout, and failed-login throttling
+- Conversation/trip access is owner-bound; foreign IDs return the same `404` as missing IDs
+
+### 15.3 — Persistent history and complete booking details ✅
+- Conversation messages and trip summaries survive refresh/restart
+- History drawer lists/reopens/deletes conversations and lists/cancels trips
+- Multi-traveler names, return legs, and fare totals persist through approval and mock checkout
+
+### 15.4 — Verification and CI ✅
+- Local PostgreSQL 16 migrations verified on clean `pilot` and `pilot_test` databases
+- **747/747 tests passed** on Python 3.12.12
+- Vite/TypeScript production build passed
+- GitHub Actions validates migrations, backend tests/regression gate, and frontend build
 

@@ -6,6 +6,14 @@ uvicorn[standard]>=0.32.0,<1.0
 pydantic-settings>=2.6.0,<3.0
 python-dotenv>=1.0.0,<2.0
 
+# Database — PostgreSQL everywhere (DATABASE_URL; tests use TEST_DATABASE_URL)
+sqlalchemy>=2.0.36,<3
+alembic>=1.14.0,<2
+psycopg[binary]>=3.2.0,<4
+
+# Airport time zones (zoneinfo needs this on Windows and slim images)
+tzdata>=2024.1
+
 # External HTTP (Lufthansa API — Phase 5)
 httpx>=0.28.0,<1.0
 

@@ -1,7 +1,45 @@
 import { airportCode } from "../lib/airports";
-import type { ApprovalResponse, BookingForm, ChatResponse, MockCheckoutResponse } from "../types";
+import type {
+  ApprovalResponse,
+  BookingForm,
+  ChatResponse,
+  ConversationDetail,
+  ConversationListItem,
+  MockCheckoutResponse,
+  TripListItem,
+} from "../types";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "/api";
+
+/** Thrown when the session is missing or expired — the app shows the sign-in screen. */
+export class UnauthorizedError extends Error {
+  constructor(message = "Please sign in to continue.") {
+    super(message);
+    this.name = "UnauthorizedError";
+  }
+}
+
+type Listener = () => void;
+const unauthorizedListeners = new Set<Listener>();
+
+export function onUnauthorized(listener: Listener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => unauthorizedListeners.delete(listener);
+}
+
+/** fetch with the session cookie, JSON headers, and one place to notice a 401. */
+async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
+    ...init,
+    headers: init.body ? { "Content-Type": "application/json", ...init.headers } : init.headers,
+  });
+  if (response.status === 401 && !path.startsWith("/auth/login")) {
+    unauthorizedListeners.forEach((listener) => listener());
+    throw new UnauthorizedError(await parseError(response));
+  }
+  return response;
+}
 
 async function parseError(response: Response): Promise<string> {
   try {
@@ -51,16 +89,17 @@ export async function completeMockCheckout(
     expiry: string;
     cvc: string;
   },
+  passengers?: string[],
 ): Promise<MockCheckoutResponse> {
-  const response = await fetch(`${API_BASE}/checkout/complete`, {
+  const response = await apiFetch("/checkout/complete", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       conversation_id: conversationId,
       cardholder_name: card.cardholderName,
       card_number: card.cardNumber,
       expiry: card.expiry,
       cvc: card.cvc,
+      passengers,
     }),
   });
   if (!response.ok) {
@@ -73,9 +112,8 @@ export async function postChat(
   message: string,
   conversationId?: string | null,
 ): Promise<ChatResponse> {
-  const response = await fetch(`${API_BASE}/chat`, {
+  const response = await apiFetch("/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       message,
       conversation_id: conversationId ?? undefined,
@@ -88,9 +126,8 @@ export async function postChat(
 }
 
 export async function confirmApproval(conversationId: string): Promise<ApprovalResponse> {
-  const response = await fetch(`${API_BASE}/approvals/confirm`, {
+  const response = await apiFetch("/approvals/confirm", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ conversation_id: conversationId }),
   });
   if (!response.ok) {
@@ -100,13 +137,96 @@ export async function confirmApproval(conversationId: string): Promise<ApprovalR
 }
 
 export async function cancelApproval(conversationId: string): Promise<ApprovalResponse> {
-  const response = await fetch(`${API_BASE}/approvals/cancel`, {
+  const response = await apiFetch("/approvals/cancel", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ conversation_id: conversationId }),
   });
   if (!response.ok) {
     throw new Error(await parseError(response));
   }
   return response.json() as Promise<ApprovalResponse>;
+}
+
+// -- sign-in ------------------------------------------------------------------
+
+export type Me = { username: string; auth_enabled: boolean };
+
+export async function getMe(): Promise<Me | null> {
+  try {
+    const response = await apiFetch("/auth/me");
+    if (!response.ok) return null;
+    return (await response.json()) as Me;
+  } catch (err) {
+    if (err instanceof UnauthorizedError) return null;
+    throw err;
+  }
+}
+
+export async function login(username: string, password: string): Promise<Me> {
+  const response = await apiFetch("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
+  return response.json() as Promise<Me>;
+}
+
+export async function logout(): Promise<void> {
+  await apiFetch("/auth/logout", { method: "POST" });
+}
+
+// -- history ------------------------------------------------------------------
+
+export async function listConversations(): Promise<ConversationListItem[]> {
+  const response = await apiFetch("/conversations");
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<ConversationListItem[]>;
+}
+
+/** null when the conversation no longer exists (deleted, or not yours). */
+export async function getConversation(conversationId: string): Promise<ConversationDetail | null> {
+  const response = await apiFetch(`/conversations/${encodeURIComponent(conversationId)}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<ConversationDetail>;
+}
+
+export async function deleteConversation(conversationId: string): Promise<void> {
+  const response = await apiFetch(`/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE" });
+  if (!response.ok && response.status !== 404) throw new Error(await parseError(response));
+}
+
+export async function listTrips(): Promise<TripListItem[]> {
+  const response = await apiFetch("/trips");
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<TripListItem[]>;
+}
+
+/** Turn a stored search request back into the trip chip it was sent from. */
+export function parseSearchMessage(text: string): {
+  origin: string;
+  destination: string;
+  departureDate: string;
+  returnDate?: string;
+  passengers: number;
+} | null {
+  const match = text.match(
+    /^Find flights from (\S+) to (\S+) on (\d{4}-\d{2}-\d{2}) (?:one-way|round-trip returning (\d{4}-\d{2}-\d{2})) for (\d+) passenger\(s\)\.$/,
+  );
+  if (!match) return null;
+  return {
+    origin: match[1],
+    destination: match[2],
+    departureDate: match[3],
+    returnDate: match[4] || undefined,
+    passengers: Number(match[5]) || 1,
+  };
+}
+
+export async function cancelTrip(bookingId: string): Promise<{ trip: TripListItem; message: string }> {
+  const response = await apiFetch(`/trips/${encodeURIComponent(bookingId)}/cancel`, { method: "POST" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<{ trip: TripListItem; message: string }>;
 }

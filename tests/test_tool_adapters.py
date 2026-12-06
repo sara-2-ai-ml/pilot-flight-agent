@@ -19,7 +19,7 @@ def _flight_state() -> AgentState:
 
 
 def _direct_adapter(tmp_path) -> DirectToolAdapter:
-    store = BookingStore(str(tmp_path / "bookings.db"))
+    store = BookingStore()
     settings = Settings(flight_api_use_mock=True)
     return DirectToolAdapter(
         settings=settings,

@@ -1,11 +1,19 @@
-"""SQLite booking store — create, get, cancel bookings."""
+"""Booking store — create, get, cancel bookings, with an append-only audit trail.
+
+Stored in PostgreSQL (``DATABASE_URL``). Every write and its audit entry commit in the
+same transaction: a booking never exists without its
+audit record, and an audit record never describes a write that did not happen.
+"""
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime, timezone
-from pathlib import Path
 
+from sqlalchemy import Connection, select
+from sqlalchemy.exc import IntegrityError
+
+from app.db import get_engine
+from app.db.schema import booking_audit, bookings
 from app.models.booking import (
     BookingAuditAction,
     BookingAuditRecord,
@@ -25,75 +33,14 @@ class BookingStoreError(Exception):
 
 
 class BookingStore:
-    """Local SQLite persistence for booking records."""
+    """Persistence for booking records in PostgreSQL."""
 
-    def __init__(self, db_path: str) -> None:
-        self._db_path = db_path
-        self._ensure_schema()
+    def __init__(self, database_url: str | None = None) -> None:
+        if database_url is None:
+            from app.config import get_settings
 
-    def _connect(self) -> sqlite3.Connection:
-        Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self._db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
-
-    def _table_columns(self, conn: sqlite3.Connection) -> set[str]:
-        rows = conn.execute("PRAGMA table_info(bookings)").fetchall()
-        return {str(row["name"]) for row in rows}
-
-    def _ensure_schema(self) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS bookings (
-                    booking_id TEXT PRIMARY KEY,
-                    conversation_id TEXT NOT NULL,
-                    flight_id TEXT NOT NULL,
-                    passenger TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    idempotency_key TEXT
-                )
-                """
-            )
-            columns = self._table_columns(conn)
-            if "idempotency_key" not in columns:
-                conn.execute("ALTER TABLE bookings ADD COLUMN idempotency_key TEXT")
-            conn.execute(
-                """
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_idempotency_key
-                ON bookings(idempotency_key)
-                WHERE idempotency_key IS NOT NULL
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS booking_audit (
-                    audit_id TEXT PRIMARY KEY,
-                    action TEXT NOT NULL,
-                    booking_id TEXT NOT NULL,
-                    conversation_id TEXT,
-                    flight_id TEXT,
-                    passenger TEXT,
-                    actor TEXT NOT NULL,
-                    trace_id TEXT,
-                    performed_at TEXT NOT NULL,
-                    detail TEXT
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_booking_audit_booking_id
-                ON booking_audit(booking_id)
-                """
-            )
-            conn.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_booking_audit_conversation_id
-                ON booking_audit(conversation_id)
-                """
-            )
+            database_url = get_settings().database
+        self._engine = get_engine(database_url)
 
     def _resolve_audit_context(
         self,
@@ -110,6 +57,7 @@ class BookingStore:
 
     def _append_audit(
         self,
+        connection: Connection,
         *,
         action: BookingAuditAction,
         record: BookingRecord,
@@ -122,36 +70,20 @@ class BookingStore:
             context=self._resolve_audit_context(record, audit_context),
             detail=detail,
         )
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO booking_audit (
-                    audit_id,
-                    action,
-                    booking_id,
-                    conversation_id,
-                    flight_id,
-                    passenger,
-                    actor,
-                    trace_id,
-                    performed_at,
-                    detail
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    audit.audit_id,
-                    audit.action.value,
-                    audit.booking_id,
-                    audit.conversation_id,
-                    audit.flight_id,
-                    audit.passenger,
-                    audit.actor,
-                    audit.trace_id,
-                    audit.performed_at,
-                    audit.detail,
-                ),
-            )
-        log_booking_audit(audit)
+        connection.execute(
+            booking_audit.insert().values(
+                audit_id=audit.audit_id,
+                action=audit.action.value,
+                booking_id=audit.booking_id,
+                conversation_id=audit.conversation_id,
+                flight_id=audit.flight_id,
+                passenger=audit.passenger,
+                actor=audit.actor,
+                trace_id=audit.trace_id,
+                performed_at=audit.performed_at,
+                detail=audit.detail,
+            ),
+        )
         return audit
 
     def list_audit(
@@ -161,22 +93,14 @@ class BookingStore:
         conversation_id: str | None = None,
     ) -> list[BookingAuditRecord]:
         """Return audit entries filtered by booking or conversation."""
-        clauses: list[str] = []
-        params: list[str] = []
+        query = select(booking_audit)
         if booking_id is not None:
-            clauses.append("booking_id = ?")
-            params.append(booking_id)
+            query = query.where(booking_audit.c.booking_id == booking_id)
         if conversation_id is not None:
-            clauses.append("conversation_id = ?")
-            params.append(conversation_id)
-
-        query = "SELECT * FROM booking_audit"
-        if clauses:
-            query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY performed_at ASC"
-
-        with self._connect() as conn:
-            rows = conn.execute(query, params).fetchall()
+            query = query.where(booking_audit.c.conversation_id == conversation_id)
+        query = query.order_by(booking_audit.c.performed_at.asc())
+        with self._engine.connect() as connection:
+            rows = connection.execute(query).mappings().all()
         return [self._row_to_audit(row) for row in rows]
 
     def create(
@@ -185,52 +109,34 @@ class BookingStore:
         *,
         audit_context: BookingAuditContext | None = None,
     ) -> BookingRecord:
-        """Insert a new booking record."""
-        with self._connect() as conn:
-            try:
-                conn.execute(
-                    """
-                    INSERT INTO bookings (
-                        booking_id,
-                        conversation_id,
-                        flight_id,
-                        passenger,
-                        status,
-                        created_at,
-                        idempotency_key
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        record.booking_id,
-                        record.conversation_id,
-                        record.flight_id,
-                        record.passenger,
-                        record.status.value,
-                        record.created_at,
-                        record.idempotency_key,
+        """Insert a new booking record and its audit entry atomically."""
+        try:
+            with self._engine.begin() as connection:
+                connection.execute(
+                    bookings.insert().values(
+                        booking_id=record.booking_id,
+                        conversation_id=record.conversation_id,
+                        flight_id=record.flight_id,
+                        passenger=record.passenger,
+                        status=record.status.value,
+                        created_at=record.created_at,
+                        idempotency_key=record.idempotency_key,
                     ),
                 )
-            except sqlite3.IntegrityError as exc:
-                raise BookingStoreError(
-                    f"Booking {record.booking_id} already exists.",
-                ) from exc
-        self._append_audit(
-            action=BookingAuditAction.CREATE,
-            record=record,
-            audit_context=audit_context,
-        )
+                audit = self._append_audit(
+                    connection,
+                    action=BookingAuditAction.CREATE,
+                    record=record,
+                    audit_context=audit_context,
+                )
+        except IntegrityError as exc:
+            raise BookingStoreError(f"Booking {record.booking_id} already exists.") from exc
+        log_booking_audit(audit)
         return record
 
     def get_by_idempotency_key(self, idempotency_key: str) -> BookingRecord | None:
         """Fetch one booking by idempotency key."""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM bookings WHERE idempotency_key = ?",
-                (idempotency_key,),
-            ).fetchone()
-        if row is None:
-            return None
-        return self._row_to_record(row)
+        return self._fetch_one(bookings.c.idempotency_key == idempotency_key)
 
     def create_idempotent(
         self,
@@ -260,14 +166,7 @@ class BookingStore:
 
     def get(self, booking_id: str) -> BookingRecord | None:
         """Fetch one booking by id."""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM bookings WHERE booking_id = ?",
-                (booking_id,),
-            ).fetchone()
-        if row is None:
-            return None
-        return self._row_to_record(row)
+        return self._fetch_one(bookings.c.booking_id == booking_id)
 
     def cancel(
         self,
@@ -275,40 +174,39 @@ class BookingStore:
         *,
         audit_context: BookingAuditContext | None = None,
     ) -> BookingRecord | None:
-        """Mark a booking as cancelled."""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM bookings WHERE booking_id = ?",
-                (booking_id,),
-            ).fetchone()
+        """Mark a booking as cancelled (idempotent; audited once)."""
+        with self._engine.begin() as connection:
+            row = connection.execute(select(bookings).where(bookings.c.booking_id == booking_id)).mappings().first()
             if row is None:
                 return None
             if row["status"] == BookingStatus.CANCELLED.value:
                 return self._row_to_record(row)
-            conn.execute(
-                "UPDATE bookings SET status = ? WHERE booking_id = ?",
-                (BookingStatus.CANCELLED.value, booking_id),
+            connection.execute(
+                bookings.update()
+                .where(bookings.c.booking_id == booking_id)
+                .values(status=BookingStatus.CANCELLED.value),
             )
-            updated = conn.execute(
-                "SELECT * FROM bookings WHERE booking_id = ?",
-                (booking_id,),
-            ).fetchone()
-        record = self._row_to_record(updated) if updated is not None else None
-        if record is not None:
-            context = audit_context or audit_context_for_system(source="booking_store")
-            self._append_audit(
+            record = self._row_to_record({**row, "status": BookingStatus.CANCELLED.value})
+            audit = self._append_audit(
+                connection,
                 action=BookingAuditAction.CANCEL,
                 record=record,
-                audit_context=context,
+                audit_context=audit_context or audit_context_for_system(source="booking_store"),
             )
+        log_booking_audit(audit)
         return record
+
+    def _fetch_one(self, condition) -> BookingRecord | None:
+        with self._engine.connect() as connection:
+            row = connection.execute(select(bookings).where(condition)).mappings().first()
+        return self._row_to_record(row) if row is not None else None
 
     @staticmethod
     def utc_now_iso() -> str:
         return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
     @staticmethod
-    def _row_to_audit(row: sqlite3.Row) -> BookingAuditRecord:
+    def _row_to_audit(row) -> BookingAuditRecord:
         return BookingAuditRecord(
             audit_id=row["audit_id"],
             action=BookingAuditAction(row["action"]),
@@ -323,8 +221,7 @@ class BookingStore:
         )
 
     @staticmethod
-    def _row_to_record(row: sqlite3.Row) -> BookingRecord:
-        keys = row.keys()
+    def _row_to_record(row) -> BookingRecord:
         return BookingRecord(
             booking_id=row["booking_id"],
             conversation_id=row["conversation_id"],
@@ -332,5 +229,5 @@ class BookingStore:
             passenger=row["passenger"],
             status=BookingStatus(row["status"]),
             created_at=row["created_at"],
-            idempotency_key=row["idempotency_key"] if "idempotency_key" in keys else None,
+            idempotency_key=row.get("idempotency_key"),
         )

@@ -10,7 +10,7 @@ from app.tools.booking_store import BookingStore
 
 
 def test_booking_worker_create_booking_updates_state(tmp_path) -> None:
-    store = BookingStore(str(tmp_path / "bookings.db"))
+    store = BookingStore()
     adapter = DirectToolAdapter(
         settings=Settings(flight_api_use_mock=True),
         booking_service=BookingService(store=store),

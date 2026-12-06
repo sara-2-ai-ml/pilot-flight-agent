@@ -140,12 +140,10 @@ def test_run_chat_logs_turn_metrics(log_capture: io.StringIO) -> None:
 
 
 def test_chat_response_log_includes_session_metrics(log_capture: io.StringIO, tmp_path) -> None:
-    db_path = tmp_path / "bookings.db"
     settings = Settings(
         flight_api_use_mock=True,
         planner_use_mock=True,
         nlu_use_mock=True,
-        booking_db_path=str(db_path),
     )
     client = TestClient(create_app(settings))
     response = client.post("/chat", json={"message": "Find flights TIA to FRA on 2027-09-15"})

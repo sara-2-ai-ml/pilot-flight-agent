@@ -1,21 +1,40 @@
+# docker compose up  →  API + PostgreSQL. The API runs the Alembic migrations on startup.
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pilot-local-only}
+      POSTGRES_DB: pilot
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pilot -d pilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   api:
     build: .
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "${PORT:-8000}:8000"
     environment:
       HOST: 0.0.0.0
       PORT: 8000
-      BOOKING_DB_PATH: /app/data/bookings.db
-      STATE_DB_PATH: /app/data/conversations.db
       PLANNER_USE_MOCK: ${PLANNER_USE_MOCK:-true}
       FLIGHT_API_USE_MOCK: ${FLIGHT_API_USE_MOCK:-true}
       TOOLS_MODE: ${TOOLS_MODE:-direct}
       MCP_PYTHON_EXECUTABLE: /usr/local/bin/python
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
-    volumes:
-      - booking-data:/app/data
+      AUTH_USERNAME: ${AUTH_USERNAME:-}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://pilot:${POSTGRES_PASSWORD:-pilot-local-only}@db:5432/pilot}
     healthcheck:
       test:
         [
@@ -31,4 +50,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  booking-data:
+  pg-data:

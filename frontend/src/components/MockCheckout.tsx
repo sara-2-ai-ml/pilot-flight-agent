@@ -1,6 +1,7 @@
-import { ArrowLeft, CheckCircle2, CreditCard } from "lucide-react";
+import { ArrowLeft, CheckCircle2, CreditCard, TriangleAlert } from "lucide-react";
 import { FormEvent, useState } from "react";
 import type { PendingApproval } from "../types";
+import { formatDate, formatMoney, formatTime, pluralTravelers } from "../lib/format";
 
 export type MockCardForm = {
   cardholderName: string;
@@ -11,6 +12,7 @@ export type MockCardForm = {
 
 type MockCheckoutProps = {
   pendingApproval: PendingApproval;
+  passengers: string[];
   selectedSeat: string | null;
   loading: boolean;
   error: string | null;
@@ -20,6 +22,7 @@ type MockCheckoutProps = {
 
 export function MockCheckout({
   pendingApproval,
+  passengers,
   selectedSeat,
   loading,
   error,
@@ -27,11 +30,22 @@ export function MockCheckout({
   onSubmit,
 }: MockCheckoutProps) {
   const [form, setForm] = useState<MockCardForm>({
-    cardholderName: pendingApproval.passenger,
+    cardholderName: passengers[0] ?? "",
     cardNumber: "",
     expiry: "",
     cvc: "",
   });
+
+  const fillTestCard = () => {
+    const nextYear = String((new Date().getFullYear() + 2) % 100).padStart(2, "0");
+    setForm((prev) => ({
+      ...prev,
+      cardholderName: prev.cardholderName || "Test Traveler",
+      cardNumber: "4242 4242 4242 4242",
+      expiry: `12/${nextYear}`,
+      cvc: "123",
+    }));
+  };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -61,16 +75,24 @@ export function MockCheckout({
             <h3>{routeLabel}</h3>
             <dl className="summary-meta">
               <div>
-                <dt>Date</dt>
-                <dd>{pendingApproval.route.date}</dd>
+                <dt>Out</dt>
+                <dd>
+                  {formatDate(pendingApproval.flight.departure_time.slice(0, 10))} ·{" "}
+                  {formatTime(pendingApproval.flight.departure_time)} · {pendingApproval.flight.id}
+                </dd>
               </div>
+              {pendingApproval.return_flight && (
+                <div>
+                  <dt>Back</dt>
+                  <dd>
+                    {formatDate(pendingApproval.return_flight.departure_time.slice(0, 10))} ·{" "}
+                    {formatTime(pendingApproval.return_flight.departure_time)} · {pendingApproval.return_flight.id}
+                  </dd>
+                </div>
+              )}
               <div>
-                <dt>Flight</dt>
-                <dd>{pendingApproval.flight.id}</dd>
-              </div>
-              <div>
-                <dt>Departure</dt>
-                <dd>{pendingApproval.flight.departure_time}</dd>
+                <dt>{pluralTravelers(passengers.length || pendingApproval.travelers || 1)}</dt>
+                <dd>{passengers.join(", ")}</dd>
               </div>
               {selectedSeat && (
                 <div>
@@ -79,6 +101,12 @@ export function MockCheckout({
                 </div>
               )}
             </dl>
+            {pendingApproval.total_price != null && (
+              <p className="checkout-total">
+                <span>Total</span>
+                <strong>{formatMoney(pendingApproval.total_price, pendingApproval.currency)}</strong>
+              </p>
+            )}
             <p className="checkout-note">Demo only — no real charge.</p>
           </aside>
 
@@ -88,6 +116,17 @@ export function MockCheckout({
               <span>Card details</span>
             </div>
 
+            <div className="checkout-warning" role="note">
+              <TriangleAlert size={16} aria-hidden="true" />
+              <div>
+                <strong>Demo payment — do not enter a real card.</strong>
+                <span>Nothing is charged and no airline ticket is issued. Pilot keeps only the last 4 digits.</span>
+                <button type="button" className="checkout-warning__fill" onClick={fillTestCard} disabled={loading}>
+                  Use the test card
+                </button>
+              </div>
+            </div>
+
             <label className="checkout-field">
               <span>Name on card</span>
               <input
@@ -95,7 +134,7 @@ export function MockCheckout({
                 value={form.cardholderName}
                 onChange={(e) => setForm((prev) => ({ ...prev, cardholderName: e.target.value }))}
                 placeholder="Jane Doe"
-                autoComplete="cc-name"
+                autoComplete="off"
                 required
                 disabled={loading}
               />
@@ -109,7 +148,7 @@ export function MockCheckout({
                 value={form.cardNumber}
                 onChange={(e) => setForm((prev) => ({ ...prev, cardNumber: e.target.value }))}
                 placeholder="4242 4242 4242 4242"
-                autoComplete="cc-number"
+                autoComplete="off"
                 required
                 disabled={loading}
               />
@@ -123,7 +162,7 @@ export function MockCheckout({
                   value={form.expiry}
                   onChange={(e) => setForm((prev) => ({ ...prev, expiry: e.target.value }))}
                   placeholder="MM/YY"
-                  autoComplete="cc-exp"
+                  autoComplete="off"
                   required
                   disabled={loading}
                 />
@@ -136,7 +175,7 @@ export function MockCheckout({
                   value={form.cvc}
                   onChange={(e) => setForm((prev) => ({ ...prev, cvc: e.target.value }))}
                   placeholder="123"
-                  autoComplete="cc-csc"
+                  autoComplete="off"
                   required
                   disabled={loading}
                 />
@@ -144,7 +183,9 @@ export function MockCheckout({
             </div>
 
             <button type="submit" className="pill-btn pill-btn--accent pill-btn--block" disabled={loading}>
-              {loading ? "Processing…" : "Pay & confirm booking"}
+              {loading
+                ? "Processing…"
+                : `Pay ${formatMoney(pendingApproval.total_price, pendingApproval.currency) || ""} & confirm`.replace("  ", " ")}
             </button>
           </form>
         </div>

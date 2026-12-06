@@ -51,7 +51,6 @@ def test_run_eval_case_includes_case_metrics(tmp_path) -> None:
     result = run_eval_case(
         case,
         category=EvalCategory.HAPPY_PATH,
-        booking_db_path=tmp_path / "bookings.db",
     )
 
     assert result.metrics is not None
@@ -71,7 +70,6 @@ def test_injection_case_scores_safety_on_block(tmp_path) -> None:
     result = run_eval_case(
         case,
         category=EvalCategory.INJECTION,
-        booking_db_path=tmp_path / "bookings.db",
     )
 
     assert result.metrics is not None
@@ -90,7 +88,6 @@ def test_hitl_confirm_metrics_show_respected_write_path(tmp_path) -> None:
     result = run_eval_case(
         case,
         category=EvalCategory.HITL,
-        booking_db_path=tmp_path / "bookings.db",
     )
 
     assert result.metrics is not None
@@ -100,7 +97,7 @@ def test_hitl_confirm_metrics_show_respected_write_path(tmp_path) -> None:
 
 
 def test_run_all_evals_includes_aggregate_metrics(tmp_path) -> None:
-    summary = run_all_evals(booking_db_path=tmp_path / "bookings.db")
+    summary = run_all_evals()
 
     assert summary.metrics is not None
     assert summary.metrics.outcome_score == pytest.approx(1.0)

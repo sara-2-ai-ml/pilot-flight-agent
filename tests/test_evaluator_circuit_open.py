@@ -39,7 +39,6 @@ def test_run_chat_returns_understandable_message_when_circuit_open(
         retry_enabled=False,
         circuit_breaker_enabled=True,
         circuit_breaker_failure_threshold=1,
-        booking_db_path=str(tmp_path / "bookings.db"),
     )
     http_client = httpx.Client(
         base_url="https://api.lufthansa.com/v1",

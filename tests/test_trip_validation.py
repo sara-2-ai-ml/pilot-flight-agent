@@ -133,7 +133,11 @@ def test_change_of_mind_never_auto_selects_a_flight() -> None:
     assert "nothing has been booked" in message.lower()
     assert state.flight_search.results  # results stay on screen
 
-    state, _ = say("Book LH002")
+    state, message = say("Book LH002")
+    # Round trip: Pilot asks for the way back instead of picking one itself.
+    assert state.pending_approval is None
+    assert "way back" in message
+    state, _ = say("the first return")
     assert state.pending_approval is not None
 
     state, message = say("i changed my mind, another flight")
@@ -141,5 +145,7 @@ def test_change_of_mind_never_auto_selects_a_flight() -> None:
     assert "nothing has been booked" in message.lower()
 
     state, _ = say("Book LH003")
+    state, _ = say("Book LH011")
     assert state.pending_approval is not None
     assert state.pending_approval["flight"]["id"] == "LH003"
+    assert state.pending_approval["return_flight"]["id"] == "LH011"

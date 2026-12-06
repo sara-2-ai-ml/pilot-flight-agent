@@ -1,6 +1,5 @@
 """Clean state after approval denial — Phase 7.6."""
 
-import sqlite3
 
 from fastapi.testclient import TestClient
 
@@ -14,7 +13,7 @@ from app.guardrails.approval import APPROVAL_CANCELLED_STATUS
 from app.main import app
 from app.models.booking import BookingState, BookingStatus
 from app.models.planning import PlanStatus, StepStatus
-from app.tools.booking_store import BookingStore
+from tests.db_helpers import row_count
 
 
 def _queue_booking_approval(
@@ -23,9 +22,8 @@ def _queue_booking_approval(
     store: InMemoryStateStore | None = None,
     conversation_id: str = "conv-deny-1",
 ) -> tuple[InMemoryStateStore, str, Settings]:
-    db_path = tmp_path / "bookings.db"
     resolved_store = store or get_state_store()
-    settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
+    settings = Settings(flight_api_use_mock=True)
 
     run_chat(
         user_message="Book flights TIA to FRA on 2027-09-15",
@@ -86,7 +84,7 @@ def test_cancel_preserves_flight_search_results(tmp_path) -> None:
     assert state.flight_search.selected_option_id == "LH001"
 
 
-def test_after_cancel_follow_up_chat_does_not_create_sqlite_record(tmp_path) -> None:
+def test_after_cancel_follow_up_chat_does_not_create_booking_record(tmp_path) -> None:
     store, conversation_id, settings = _queue_booking_approval(tmp_path)
 
     run_cancel_approval(
@@ -106,9 +104,7 @@ def test_after_cancel_follow_up_chat_does_not_create_sqlite_record(tmp_path) -> 
     assert "ready to help" in follow_up_message.lower()
     assert follow_up_state.pending_approval is None
     assert follow_up_state.booking.booking_id is None
-    with sqlite3.connect(settings.booking_db_path) as conn:
-        count = conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
-    assert count == 0
+    assert row_count() == 0
 
 
 def test_get_pending_returns_null_after_cancel(tmp_path) -> None:
@@ -150,7 +146,4 @@ def test_cancel_leaves_booking_store_empty(tmp_path) -> None:
 
     cancel_pending_approval(state)
 
-    booking_store = BookingStore(settings.booking_db_path)
-    with sqlite3.connect(settings.booking_db_path) as conn:
-        rows = conn.execute("SELECT booking_id FROM bookings").fetchall()
-    assert rows == []
+    assert row_count() == 0

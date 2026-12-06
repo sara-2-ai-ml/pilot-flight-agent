@@ -6,7 +6,7 @@ from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(".env")
@@ -90,11 +90,27 @@ class Settings(BaseSettings):
     mcp_use_inprocess: bool = False
     mcp_python_executable: str | None = None
 
-    # Booking store (Phase 5)
-    booking_db_path: str = "data/bookings.db"
+    # PostgreSQL — conversations, login and bookings all live here.
+    # Locally: a free Neon database (neon.tech) or `docker compose up`. Required to start.
+    database_url: SecretStr | None = None
 
-    # Conversation state store
-    state_db_path: str = "data/conversations.db"
+    @property
+    def database(self) -> str:
+        """The PostgreSQL URL every store uses (raises a clear error when it is missing)."""
+        from app.db import require_database_url
+
+        return require_database_url(self.database_url.get_secret_value() if self.database_url else None)
+
+    # Login — one shared demo account for now (more users can be added later).
+    auth_enabled: bool = True
+    auth_username: str | None = None
+    auth_password: SecretStr | None = None
+    auth_session_ttl_hours: float = Field(default=168.0, gt=0)
+    auth_cookie_name: str = "pilot_session"
+    auth_cookie_secure: bool = False  # set true when served over HTTPS
+    auth_cookie_samesite: str = "lax"
+    auth_max_failed_logins: int = Field(default=5, ge=1)
+    auth_lockout_seconds: float = Field(default=900.0, gt=0)
 
     # Input guardrails (Phase 8)
     min_user_message_length: int = Field(default=1, ge=1)

@@ -1,6 +1,5 @@
 """Booking HITL + idempotency integration tests — Phase 11.6."""
 
-import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,18 +19,7 @@ from app.models.booking import BookingStatus
 from app.models.planning import PlanStatus, StepStatus
 from app.tools.booking_service import BookingService
 from app.tools.booking_store import BookingStore
-
-
-def _booking_count(db_path: str) -> int:
-    from pathlib import Path
-
-    if not Path(db_path).exists():
-        return 0
-    with sqlite3.connect(db_path) as conn:
-        try:
-            return int(conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0])
-        except sqlite3.OperationalError:
-            return 0
+from tests.db_helpers import row_count
 
 
 def _queue_booking_approval(
@@ -40,12 +28,11 @@ def _queue_booking_approval(
     store: InMemoryStateStore | None = None,
     conversation_id: str = "conv-booking-hitl",
 ) -> tuple[InMemoryStateStore, str, Settings]:
-    db_path = tmp_path / "bookings.db"
     resolved_store = store or InMemoryStateStore()
-    settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
+    settings = Settings(flight_api_use_mock=True)
 
     run_chat(
-        user_message="Book flights TIA to FRA on 2027-09-15",
+        user_message="Book flights TIA to FRA on 2027-09-15 for Ana Krasniqi",
         trace_id="trace-hitl",
         conversation_id=conversation_id,
         settings=settings,
@@ -56,7 +43,7 @@ def _queue_booking_approval(
     assert state is not None
     assert state.pending_approval is not None
     assert state.pending_approval["action"] == "create_booking"
-    assert _booking_count(settings.booking_db_path) == 0
+    assert row_count() == 0
     return resolved_store, conversation_id, settings
 
 
@@ -67,7 +54,7 @@ def test_hitl_queues_booking_without_writing_to_store(tmp_path) -> None:
     assert state is not None
     assert state.plan.steps[2].status == StepStatus.IN_PROGRESS
     assert state.booking.booking_id is None
-    assert _booking_count(settings.booking_db_path) == 0
+    assert row_count() == 0
 
 
 def test_hitl_confirm_creates_one_booking_row(tmp_path) -> None:
@@ -86,8 +73,8 @@ def test_hitl_confirm_creates_one_booking_row(tmp_path) -> None:
     assert state.pending_approval is None
     assert state.booking.status == BookingStatus.PENDING
     assert state.plan.status == PlanStatus.COMPLETED
-    assert _booking_count(settings.booking_db_path) == 1
-    assert BookingStore(settings.booking_db_path).get(state.booking.booking_id) is not None
+    assert row_count() == 1
+    assert BookingStore().get(state.booking.booking_id) is not None
 
 
 def test_hitl_cancel_aborts_without_booking_row(tmp_path) -> None:
@@ -107,7 +94,7 @@ def test_hitl_cancel_aborts_without_booking_row(tmp_path) -> None:
     assert state.booking.booking_id is None
     assert state.plan.steps[2].status == StepStatus.SKIPPED
     assert state.plan.status == PlanStatus.COMPLETED
-    assert _booking_count(settings.booking_db_path) == 0
+    assert row_count() == 0
 
 
 def test_hitl_confirm_is_idempotent_when_booking_retried(tmp_path) -> None:
@@ -123,13 +110,13 @@ def test_hitl_confirm_is_idempotent_when_booking_retried(tmp_path) -> None:
     booking_id = state.booking.booking_id
     assert booking_id is not None
 
-    service = BookingService(store=BookingStore(settings.booking_db_path), settings=settings)
+    service = BookingService(store=BookingStore(), settings=settings)
     retry = service.create_booking(state)
 
     assert retry.success is True
     assert "Returning existing booking" in retry.message
     assert state.booking.booking_id == booking_id
-    assert _booking_count(settings.booking_db_path) == 1
+    assert row_count() == 1
 
 
 def test_hitl_confirm_uses_stable_idempotency_key(tmp_path) -> None:
@@ -146,25 +133,24 @@ def test_hitl_confirm_uses_stable_idempotency_key(tmp_path) -> None:
         conversation_id=conversation_id,
         flight_id="LH001",
     )
-    stored = BookingStore(settings.booking_db_path).get(state.booking.booking_id)
+    stored = BookingStore().get(state.booking.booking_id)
 
     assert stored is not None
     assert stored.idempotency_key == expected_key
 
 
 def test_hitl_http_chat_and_confirm_flow(tmp_path) -> None:
-    db_path = tmp_path / "bookings.db"
-    settings = Settings(flight_api_use_mock=True, booking_db_path=str(db_path))
+    settings = Settings(flight_api_use_mock=True)
     client = TestClient(create_app(settings))
 
     chat = client.post(
         "/chat",
-        json={"message": "Book flights TIA to FRA on 2027-09-15", "conversation_id": "conv-http-hitl"},
+        json={"message": "Book flights TIA to FRA on 2027-09-15 for Ana Krasniqi", "conversation_id": "conv-http-hitl"},
     )
     assert chat.status_code == 200
     chat_body = chat.json()
     assert chat_body["pending_approval"] is not None
-    assert _booking_count(str(db_path)) == 0
+    assert row_count() == 0
 
     confirm = client.post("/approvals/confirm", json={"conversation_id": "conv-http-hitl"})
     assert confirm.status_code == 200
@@ -172,7 +158,7 @@ def test_hitl_http_chat_and_confirm_flow(tmp_path) -> None:
     assert confirm_body["success"] is True
     assert "Created booking BK-" in confirm_body["message"]
     assert confirm_body["conversation_id"] == "conv-http-hitl"
-    assert _booking_count(str(db_path)) == 1
+    assert row_count() == 1
 
 
 def test_hitl_second_confirm_fails_after_successful_booking(tmp_path) -> None:
@@ -212,6 +198,6 @@ def test_hitl_cancel_then_follow_up_chat_does_not_create_booking(tmp_path) -> No
         store=store,
     )
 
-    assert _booking_count(settings.booking_db_path) == 0
+    assert row_count() == 0
     assert follow_up_state.booking.booking_id is None
     assert "Created booking BK-" not in follow_up_message

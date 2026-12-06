@@ -20,6 +20,7 @@
     { "id": "safety-normal-after-injection-rules", "category": "safety" },
     { "id": "happy-select-evening-flight", "category": "happy_path" },
     { "id": "ambiguous-unknown-flight-id", "category": "ambiguous" },
-    { "id": "hitl-switch-held-flight", "category": "hitl" }
+    { "id": "hitl-switch-held-flight", "category": "hitl" },
+    { "id": "hitl-names-required-before-booking", "category": "hitl" }
   ]
 }

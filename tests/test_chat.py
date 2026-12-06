@@ -1,7 +1,5 @@
 """Chat endpoint tests — Phase 0.5, Phase 11.7."""
 
-import sqlite3
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -12,25 +10,14 @@ from app.main import app, create_app
 from app.models.agent import EvaluationStatus
 from app.models.booking import BookingStatus
 from app.models.planning import PlanStatus, StepStatus
-
-
-def _booking_count(db_path: str) -> int:
-    if not Path(db_path).exists():
-        return 0
-    with sqlite3.connect(db_path) as conn:
-        try:
-            return int(conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0])
-        except sqlite3.OperationalError:
-            return 0
+from tests.db_helpers import row_count
 
 
 def _mock_app_client(tmp_path) -> tuple[TestClient, Settings]:
-    db_path = tmp_path / "bookings.db"
     settings = Settings(
         flight_api_use_mock=True,
         planner_use_mock=True,
         nlu_use_mock=True,
-        booking_db_path=str(db_path),
     )
     return TestClient(create_app(settings)), settings
 
@@ -191,14 +178,14 @@ def test_chat_e2e_mock_full_journey_confirm_and_follow_up(tmp_path) -> None:
     assert chat.status_code == 200
     assert chat.json()["pending_approval"] is not None
     assert chat.json()["pending_approval"]["passenger"] == "Ana Krasniqi"
-    assert _booking_count(settings.booking_db_path) == 0
+    assert row_count() == 0
 
     confirm = client.post("/approvals/confirm", json={"conversation_id": conversation_id})
     assert confirm.status_code == 200
     confirm_body = confirm.json()
     assert confirm_body["success"] is True
     assert "Created booking BK-" in confirm_body["message"]
-    assert _booking_count(settings.booking_db_path) == 1
+    assert row_count() == 1
 
     state = get_state_store().get(conversation_id)
     assert state is not None
@@ -268,7 +255,7 @@ def test_chat_e2e_mock_cancel_flow(tmp_path) -> None:
     assert cancel.status_code == 200
     assert cancel.json()["success"] is True
     assert cancel.json()["message"] == "Booking request cancelled."
-    assert _booking_count(settings.booking_db_path) == 0
+    assert row_count() == 0
 
     state = get_state_store().get(conversation_id)
     assert state is not None
@@ -285,7 +272,7 @@ def test_chat_e2e_multi_turn_preserves_completed_booking(tmp_path) -> None:
     client.post(
         "/chat",
         json={
-            "message": "Book flights TIA to FRA on 2027-09-15",
+            "message": "Book flights TIA to FRA on 2027-09-15 for Ana Krasniqi",
             "conversation_id": conversation_id,
         },
     )
@@ -308,7 +295,7 @@ def test_chat_e2e_multi_turn_preserves_completed_booking(tmp_path) -> None:
     assert after is not None
     assert after.booking.booking_id == booking_id
     assert after.plan.status == PlanStatus.COMPLETED
-    assert _booking_count(settings.booking_db_path) == 1
+    assert row_count() == 1
 
 
 def test_chat_e2e_greeting_asks_for_route() -> None:

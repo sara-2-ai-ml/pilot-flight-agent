@@ -81,6 +81,23 @@
         "pending_approval": true,
         "booking_created": false
       }
+    },
+    {
+      "id": "hitl-names-required-before-booking",
+      "description": "Confirming before the traveler's name is known books nothing and keeps the approval open.",
+      "tags": ["confirm", "write", "passengers", "multi_turn"],
+      "turns": [
+        { "action": "chat", "message": "Find flights TIA to FRA on 2025-09-15" },
+        { "action": "chat", "message": "the evening one" },
+        { "action": "confirm" }
+      ],
+      "expectations": {
+        "outcome": "pending_approval",
+        "http_status": 200,
+        "message_contains": ["full name"],
+        "pending_approval": true,
+        "booking_created": false
+      }
     }
   ]
 }

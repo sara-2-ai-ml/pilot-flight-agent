@@ -28,8 +28,8 @@ def create_booking_handler(
     store: BookingStore | None = None,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Create a pending booking in the SQLite store."""
-    resolved_store = store or BookingStore((settings or get_settings()).booking_db_path)
+    """Create a pending booking in the PostgreSQL store."""
+    resolved_store = store or BookingStore((settings or get_settings()).database)
     resolved_booking_id = booking_id or mock_booking_id(
         conversation_id=conversation_id,
         flight_id=flight_id,
@@ -65,7 +65,7 @@ def get_booking_handler(
     settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Fetch one booking by id."""
-    resolved_store = store or BookingStore((settings or get_settings()).booking_db_path)
+    resolved_store = store or BookingStore((settings or get_settings()).database)
     record = resolved_store.get(booking_id)
     if record is None:
         return {"found": False, "booking_id": booking_id}
@@ -79,7 +79,7 @@ def cancel_booking_handler(
     settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Cancel one booking by id."""
-    resolved_store = store or BookingStore((settings or get_settings()).booking_db_path)
+    resolved_store = store or BookingStore((settings or get_settings()).database)
     record = resolved_store.cancel(
         booking_id,
         audit_context=audit_context_for_system(source="mcp"),

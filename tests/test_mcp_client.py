@@ -72,10 +72,8 @@ def test_remote_mcp_client_reads_airport_resource() -> None:
 
 
 def test_remote_mcp_client_runs_worker_search_flow(tmp_path) -> None:
-    db_path = tmp_path / "bookings.db"
     settings = Settings(
         flight_api_use_mock=True,
-        booking_db_path=str(db_path),
         mcp_use_inprocess=False,
     )
     client = RemoteMcpClient(settings=settings)
@@ -93,7 +91,7 @@ def test_remote_mcp_client_runs_worker_search_flow(tmp_path) -> None:
     assert booking.success is True
     assert len(state.flight_search.results) == 3
     assert state.booking.booking_id is not None
-    assert BookingStore(str(db_path)).get(state.booking.booking_id) is not None
+    assert BookingStore().get(state.booking.booking_id) is not None
 
 
 def test_remote_mcp_client_runs_flight_status_flow() -> None:
@@ -114,7 +112,7 @@ def test_remote_mcp_client_runs_flight_status_flow() -> None:
 
 
 def test_inprocess_client_still_available_for_tests(tmp_path) -> None:
-    store = BookingStore(str(tmp_path / "bookings.db"))
+    store = BookingStore()
     settings = Settings(flight_api_use_mock=True)
     direct = DirectToolAdapter(
         settings=settings,
@@ -136,7 +134,6 @@ def test_direct_and_remote_mcp_both_fail_safely_without_live_credentials(tmp_pat
         flight_api_key=None,
         flight_api_client_secret=None,
         retry_enabled=False,
-        booking_db_path=str(tmp_path / "bookings.db"),
         mcp_use_inprocess=False,
     )
     direct_worker = FlightWorker(adapter=DirectToolAdapter(settings=settings))

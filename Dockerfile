@@ -6,8 +6,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOST=0.0.0.0 \
     PORT=8000 \
-    BOOKING_DB_PATH=/app/data/bookings.db \
-    STATE_DB_PATH=/app/data/conversations.db \
     PLANNER_USE_MOCK=true \
     FLIGHT_API_USE_MOCK=true \
     TOOLS_MODE=direct \
@@ -21,8 +19,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ app/
-
-RUN mkdir -p /app/data
+COPY alembic.ini .
+COPY migrations/ migrations/
 
 EXPOSE 8000
 

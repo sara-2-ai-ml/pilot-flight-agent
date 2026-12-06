@@ -10,6 +10,7 @@ import anthropic
 from app.agent.state import AgentState
 from app.config import Settings, get_settings
 from app.core.tracing import trace_span
+from app.core.turn_insights import note_fallback
 from app.models.agent import Language
 from app.models.nlu import TravelSlots
 
@@ -277,6 +278,7 @@ class LlmConversationalPromptGenerator:
                 messages=[{"role": "user", "content": user_prompt}],
             )
         except (anthropic.APITimeoutError, TimeoutError, anthropic.APIError):
+            note_fallback("phrasing")
             return self._fallback.generate(
                 state,
                 situation=situation,

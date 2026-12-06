@@ -12,6 +12,7 @@ DialogueAct = Literal[
     "change_route",
     "cancel",
     "new_search",
+    "provide_passengers",
 ]
 """What the user is doing with the conversation, beyond the travel slots.
 
@@ -22,6 +23,7 @@ DialogueAct = Literal[
 - change_route: wants a different origin/destination without naming it yet.
 - cancel: stops the current booking request.
 - new_search: wants to start over from scratch.
+- provide_passengers: gives the travelers' names for the booking waiting for approval.
 """
 
 QuestionTopic = Literal["duration", "arrival", "departure", "direct", "price", "general"]
@@ -39,6 +41,7 @@ class FlightReference(BaseModel):
     time_of_day: Literal["morning", "afternoon", "evening"] | None = None
     departure_time: str | None = None  # "HH:MM", or "HH" when only the hour is known
     superlative: Literal["earliest", "latest", "shortest", "longest", "cheapest"] | None = None
+    leg: Literal["outbound", "return"] | None = None  # "the evening return", "vajtja e mëngjesit"
 
     @property
     def is_empty(self) -> bool:
@@ -66,6 +69,7 @@ class TravelSlots(BaseModel):
     flight_ref: FlightReference | None = None
     question_topic: QuestionTopic | None = None
     date_shift_days: int | None = Field(default=None, ge=-30, le=30)
+    passenger_names: list[str] = Field(default_factory=list)
 
     @property
     def has_route(self) -> bool:

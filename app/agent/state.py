@@ -1,9 +1,8 @@
 """Centralized AgentState — single source of truth for agent sessions."""
 
-import sqlite3
 import re
-from pathlib import Path
-from typing import Protocol
+from datetime import datetime, timezone
+from typing import Literal, Protocol
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -12,6 +11,51 @@ from app.models.agent import Language, ReflectionRecord, ToolCallRecord
 from app.models.booking import BookingState
 from app.models.flight import FlightSearchState
 from app.models.planning import Plan
+
+
+MAX_TRANSCRIPT_ENTRIES = 200
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _updated_stamp() -> str:
+    # Microseconds, so "newest first" holds even for messages in the same second.
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+class TranscriptEntry(BaseModel):
+    """One visible chat message, kept so a conversation can be reopened later."""
+
+    role: Literal["user", "agent"]
+    text: str
+    at: str = Field(default_factory=utc_now_iso)
+    flight_options: dict[str, object] | None = None
+
+
+class TripRecord(BaseModel):
+    """A confirmed booking, with the flight details the user saw when approving it."""
+
+    booking_id: str
+    flight_id: str
+    origin: str
+    destination: str
+    origin_city: str | None = None
+    destination_city: str | None = None
+    departure_time: str
+    arrival_time: str
+    passenger: str
+    booked_at: str = Field(default_factory=utc_now_iso)
+    passengers: list[str] = Field(default_factory=list)
+    return_flight_id: str | None = None
+    return_booking_id: str | None = None
+    return_departure_time: str | None = None
+    return_arrival_time: str | None = None
+    total_price: float | None = None
+    currency: str | None = None
+    status: Literal["confirmed", "cancelled"] = "confirmed"
+    cancelled_at: str | None = None
 
 
 class AgentState(BaseModel):
@@ -35,10 +79,34 @@ class AgentState(BaseModel):
     step_retry_counts: dict[str, int] = Field(default_factory=dict)
     replan_count: int = 0
     pending_question: str | None = None
+    transcript: list[TranscriptEntry] = Field(default_factory=list)
+    trips: list[TripRecord] = Field(default_factory=list)
+    created_at: str = Field(default_factory=utc_now_iso)
 
     @classmethod
     def new(cls, *, conversation_id: str, trace_id: str) -> "AgentState":
         return cls(conversation_id=conversation_id, trace_id=trace_id)
+
+    def record_message(
+        self,
+        role: Literal["user", "agent"],
+        text: str,
+        *,
+        flight_options: dict[str, object] | None = None,
+    ) -> None:
+        """Append a visible chat message (bounded, oldest dropped first)."""
+        if not text.strip() and flight_options is None:
+            return
+        self.transcript.append(TranscriptEntry(role=role, text=text, flight_options=flight_options))
+        if len(self.transcript) > MAX_TRANSCRIPT_ENTRIES:
+            del self.transcript[: len(self.transcript) - MAX_TRANSCRIPT_ENTRIES]
+
+
+class ConversationSummary(BaseModel):
+    """Row of a user's conversation list."""
+
+    state: AgentState
+    updated_at: str
 
 
 class StateStore(Protocol):
@@ -48,12 +116,23 @@ class StateStore(Protocol):
 
     def clear(self) -> None: ...
 
+    # Ownership — which user a conversation belongs to (None = not claimed yet).
+    def get_owner(self, conversation_id: str) -> str | None: ...
+
+    def claim(self, conversation_id: str, user_id: str) -> bool: ...
+
+    def list_for_user(self, user_id: str, *, limit: int = 50) -> list[ConversationSummary]: ...
+
+    def delete(self, conversation_id: str) -> None: ...
+
 
 class InMemoryStateStore:
     """Session store for development and tests."""
 
     def __init__(self) -> None:
         self._sessions: dict[str, AgentState] = {}
+        self._owners: dict[str, str] = {}
+        self._updated: dict[str, str] = {}
 
     def get(self, conversation_id: str) -> AgentState | None:
         stored = self._sessions.get(conversation_id)
@@ -63,81 +142,145 @@ class InMemoryStateStore:
 
     def save(self, state: AgentState) -> None:
         self._sessions[state.conversation_id] = state.model_copy(deep=True)
+        self._updated[state.conversation_id] = _updated_stamp()
 
     def clear(self) -> None:
         self._sessions.clear()
+        self._owners.clear()
+        self._updated.clear()
+
+    def get_owner(self, conversation_id: str) -> str | None:
+        return self._owners.get(conversation_id)
+
+    def claim(self, conversation_id: str, user_id: str) -> bool:
+        if conversation_id not in self._sessions:
+            return False
+        owner = self._owners.setdefault(conversation_id, user_id)
+        return owner == user_id
+
+    def list_for_user(self, user_id: str, *, limit: int = 50) -> list[ConversationSummary]:
+        owned = [cid for cid, owner in self._owners.items() if owner == user_id and cid in self._sessions]
+        owned.sort(key=lambda cid: self._updated.get(cid, ""), reverse=True)
+        return [
+            ConversationSummary(state=self._sessions[cid].model_copy(deep=True), updated_at=self._updated.get(cid, ""))
+            for cid in owned[:limit]
+        ]
+
+    def delete(self, conversation_id: str) -> None:
+        self._sessions.pop(conversation_id, None)
+        self._owners.pop(conversation_id, None)
+        self._updated.pop(conversation_id, None)
 
 
-class SQLiteStateStore:
-    """Persistent conversation state shared by processes using one SQLite file."""
+class PostgresStateStore:
+    """Persistent conversation state in PostgreSQL (the agent state is a JSONB document)."""
 
-    def __init__(self, db_path: str, *, busy_timeout_ms: int = 5_000) -> None:
-        self.db_path = db_path
-        self.busy_timeout_ms = busy_timeout_ms
-        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+    def __init__(self, database_url: str | None = None) -> None:
+        from app.db import get_engine
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(
-            self.db_path,
-            timeout=self.busy_timeout_ms / 1_000,
-        )
-        connection.execute(f"PRAGMA busy_timeout = {self.busy_timeout_ms}")
-        connection.execute("PRAGMA journal_mode = WAL")
-        return connection
+        if database_url is None:
+            from app.config import get_settings
 
-    def _initialize(self) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS conversation_states (
-                    conversation_id TEXT PRIMARY KEY,
-                    state_json TEXT NOT NULL,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-                """,
-            )
+            database_url = get_settings().database
+        self._engine = get_engine(database_url)
+
+    @property
+    def _table(self):
+        from app.db.schema import conversation_states
+
+        return conversation_states
 
     def get(self, conversation_id: str) -> AgentState | None:
-        with self._connect() as connection:
+        from sqlalchemy import select
+
+        with self._engine.connect() as connection:
             row = connection.execute(
-                "SELECT state_json FROM conversation_states WHERE conversation_id = ?",
-                (conversation_id,),
-            ).fetchone()
+                select(self._table.c.state_json).where(self._table.c.conversation_id == conversation_id),
+            ).first()
         if row is None:
             return None
-        return AgentState.model_validate_json(row[0])
+        return _state_from_column(row[0])
 
     def save(self, state: AgentState) -> None:
-        payload = state.model_dump_json()
-        with self._connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO conversation_states (conversation_id, state_json)
-                VALUES (?, ?)
-                ON CONFLICT(conversation_id) DO UPDATE SET
-                    state_json = excluded.state_json,
-                    updated_at = CURRENT_TIMESTAMP
-                """,
-                (state.conversation_id, payload),
+        from app.db.upsert import upsert
+
+        with self._engine.begin() as connection:
+            upsert(
+                connection,
+                self._table,
+                {
+                    "conversation_id": state.conversation_id,
+                    "state_json": state.model_dump(mode="json"),
+                    "updated_at": _updated_stamp(),
+                },
+                key="conversation_id",
+                update=("state_json", "updated_at"),
             )
 
     def clear(self) -> None:
-        with self._connect() as connection:
-            connection.execute("DELETE FROM conversation_states")
+        with self._engine.begin() as connection:
+            connection.execute(self._table.delete())
+
+    def get_owner(self, conversation_id: str) -> str | None:
+        from sqlalchemy import select
+
+        with self._engine.connect() as connection:
+            row = connection.execute(
+                select(self._table.c.user_id).where(self._table.c.conversation_id == conversation_id),
+            ).first()
+        return row[0] if row else None
+
+    def claim(self, conversation_id: str, user_id: str) -> bool:
+        """Give an unowned conversation to ``user_id``; True if the user owns it afterwards."""
+        from sqlalchemy import select
+
+        table = self._table
+        with self._engine.begin() as connection:
+            connection.execute(
+                table.update()
+                .where(table.c.conversation_id == conversation_id, table.c.user_id.is_(None))
+                .values(user_id=user_id),
+            )
+            row = connection.execute(
+                select(table.c.user_id).where(table.c.conversation_id == conversation_id),
+            ).first()
+        return bool(row) and row[0] == user_id
+
+    def list_for_user(self, user_id: str, *, limit: int = 50) -> list[ConversationSummary]:
+        from sqlalchemy import select
+
+        table = self._table
+        with self._engine.connect() as connection:
+            rows = connection.execute(
+                select(table.c.state_json, table.c.updated_at)
+                .where(table.c.user_id == user_id)
+                .order_by(table.c.updated_at.desc(), table.c.conversation_id.desc())
+                .limit(limit),
+            ).all()
+        return [ConversationSummary(state=_state_from_column(state), updated_at=updated_at) for state, updated_at in rows]
+
+    def delete(self, conversation_id: str) -> None:
+        with self._engine.begin() as connection:
+            connection.execute(self._table.delete().where(self._table.c.conversation_id == conversation_id))
+
+
+def _state_from_column(value: object) -> AgentState:
+    # JSONB comes back as a dict.
+    if isinstance(value, (str, bytes)):
+        return AgentState.model_validate_json(value)
+    return AgentState.model_validate(value)
 
 
 _default_store: StateStore | None = None
 _default_store_path: str | None = None
 
 
-def configure_state_store(db_path: str) -> StateStore:
-    """Configure and return the process-default persistent state store."""
+def configure_state_store(database_url: str) -> StateStore:
+    """Configure and return the process-default store for this PostgreSQL database."""
     global _default_store, _default_store_path
-    resolved_path = str(Path(db_path))
-    if _default_store is None or _default_store_path != resolved_path:
-        _default_store = SQLiteStateStore(resolved_path)
-        _default_store_path = resolved_path
+    if _default_store is None or _default_store_path != database_url:
+        _default_store = PostgresStateStore(database_url)
+        _default_store_path = database_url
     return _default_store
 
 
@@ -145,7 +288,7 @@ def get_state_store() -> StateStore:
     if _default_store is None:
         from app.config import get_settings
 
-        return configure_state_store(get_settings().state_db_path)
+        return configure_state_store(get_settings().database)
     return _default_store
 
 

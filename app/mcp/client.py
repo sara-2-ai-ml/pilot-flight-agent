@@ -88,7 +88,8 @@ class RemoteMcpClient:
 
     def _subprocess_env(self) -> dict[str, str]:
         env = os.environ.copy()
-        env["BOOKING_DB_PATH"] = self._settings.booking_db_path
+        if self._settings.database_url:
+            env["DATABASE_URL"] = self._settings.database_url.get_secret_value()
         env.update(
             {
                 "FLIGHT_API_PROVIDER": self._settings.flight_api_provider.value,

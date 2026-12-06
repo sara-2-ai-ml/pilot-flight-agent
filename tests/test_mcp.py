@@ -14,10 +14,8 @@ from app.tools.booking_store import BookingStore
 
 
 def _remote_client(tmp_path, **settings_overrides) -> RemoteMcpClient:
-    db_path = tmp_path / "bookings.db"
     settings = Settings(
         flight_api_use_mock=True,
-        booking_db_path=str(db_path),
         mcp_use_inprocess=False,
         **settings_overrides,
     )
@@ -31,7 +29,6 @@ def _subprocess_env(client: RemoteMcpClient) -> dict[str, str]:
 def test_remote_client_propagates_provider_and_reliability_settings(tmp_path) -> None:
     client = RemoteMcpClient(
         settings=Settings(
-            booking_db_path=str(tmp_path / "bookings.db"),
             flight_api_use_mock=False,
             flight_api_provider="aviationstack",
             flight_api_key="programmatic-key",
@@ -158,7 +155,7 @@ def test_remote_client_create_booking_reaches_booking_server(tmp_path) -> None:
     assert payload["found"] is True
     assert payload["booking_id"].startswith("BK-")
     assert payload["status"] == BookingStatus.PENDING.value
-    assert BookingStore(str(tmp_path / "bookings.db")).get(payload["booking_id"]) is not None
+    assert BookingStore().get(payload["booking_id"]) is not None
 
 
 def test_remote_client_reads_resources_from_both_servers(tmp_path) -> None:
@@ -186,14 +183,12 @@ def test_remote_client_call_tool_runs_search_validate_book_flow(tmp_path) -> Non
     assert validate.success is True
     assert booking.success is True
     assert state.booking.booking_id is not None
-    assert BookingStore(str(tmp_path / "bookings.db")).get(state.booking.booking_id) is not None
+    assert BookingStore().get(state.booking.booking_id) is not None
 
 
 def test_mcp_tool_adapter_uses_remote_client_against_servers(tmp_path) -> None:
-    db_path = tmp_path / "bookings.db"
     settings = Settings(
         flight_api_use_mock=True,
-        booking_db_path=str(db_path),
         mcp_use_inprocess=False,
     )
     adapter = McpToolAdapter(
@@ -212,9 +207,8 @@ def test_mcp_tool_adapter_uses_remote_client_against_servers(tmp_path) -> None:
 
 
 def test_inprocess_and_remote_clients_both_search_flights(tmp_path) -> None:
-    db_path = str(tmp_path / "bookings.db")
-    store = BookingStore(db_path)
-    settings = Settings(flight_api_use_mock=True, booking_db_path=db_path)
+    store = BookingStore()
+    settings = Settings(flight_api_use_mock=True)
     direct = DirectToolAdapter(
         settings=settings,
         booking_service=BookingService(store=store, settings=settings),
@@ -239,7 +233,6 @@ def test_inprocess_and_remote_clients_both_search_flights(tmp_path) -> None:
 def test_create_mcp_client_selects_remote_for_stdio_integration(tmp_path) -> None:
     settings = Settings(
         flight_api_use_mock=True,
-        booking_db_path=str(tmp_path / "bookings.db"),
         mcp_use_inprocess=False,
     )
 

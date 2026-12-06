@@ -333,6 +333,66 @@ def parse_date_shift(message: str) -> int | None:
     return None
 
 
+_RETURN_LEG = ("return", "way back", "flight back", "coming back", "fly back", "back home", "kthim", "kthimi", "kthimin", "kthimit", "ardhje", "ardhjen")
+_OUTBOUND_LEG = ("outbound", "way there", "going out", "vajtje", "vajtjen", "vajtjes", "vajtja")
+
+
+def _parse_leg(folded: str) -> str | None:
+    if _has(folded, *_RETURN_LEG):
+        return "return"
+    if _has(folded, *_OUTBOUND_LEG):
+        return "outbound"
+    return None
+
+
+_NAME_LEADS = re.compile(
+    r"^(?:(?:the\s+)?(?:passenger|traveller|traveler)s?(?:'s)?(?:\s+names?)?(?:\s+(?:is|are))?\s*[:,-]?\s*"
+    r"|(?:the\s+)?names?\s+(?:is|are)\s*:?\s*|names?\s*:\s*"
+    r"|(?:it'?s|its|this is|for|book it for|put it under|under)\s+"
+    r"|(?:emri|emrat)\s+(?:eshte|jane|është|janë)?\s*:?\s*|per\s+|për\s+)",
+    re.IGNORECASE,
+)
+_NAME_SPLIT = re.compile(r"\s*(?:,|;|\n|&|\band\b|\bdhe\b|\be\b)\s*", re.IGNORECASE)
+_NAME_TOKEN = re.compile(r"^[^\W\d_][^\W\d_'’.-]*(?:['’.-][^\W\d_]+)*\.?$")
+_NOT_NAME_WORDS = {
+    "book", "flight", "flights", "the", "one", "evening", "morning", "afternoon", "please", "yes", "no",
+    "ok", "okay", "cancel", "pay", "seat", "return", "change", "date", "dates", "first", "last", "second",
+    "thanks", "thank", "you", "trip", "ticket", "tickets", "fluturim", "fluturimin", "po", "jo", "faleminderit",
+    "my", "mum", "mom", "dad", "wife", "husband", "me", "myself", "and", "with", "to", "from", "on", "at",
+}
+
+
+def parse_traveler_names(message: str) -> list[str]:
+    """Full names from a reply like "Ana Krasniqi and Ben Hoxha"; [] when it is not a list of names.
+
+    Each name needs a first and a last name (2-4 words) so ordinary replies never
+    end up printed on a ticket.
+    """
+    text = " ".join(message.replace("\n", ", ").split()).strip(" .!")
+    if not text or len(text) > 200 or any(char.isdigit() for char in text):
+        return []
+    text = _NAME_LEADS.sub("", text, count=1)
+    names: list[str] = []
+    for part in _NAME_SPLIT.split(text):
+        part = part.strip(" .!:")
+        if not part:
+            continue
+        tokens = part.split()
+        if not 2 <= len(tokens) <= 4:
+            return []
+        if any(not _NAME_TOKEN.match(token) or _fold(token) in _NOT_NAME_WORDS for token in tokens):
+            return []
+        names.append(" ".join(token if not token.islower() and not token.isupper() else token.capitalize() for token in tokens))
+    return names
+
+
+def _approval_needs_names(state: AgentState) -> bool:
+    approval = state.pending_approval
+    if not isinstance(approval, dict) or "travelers" not in approval:
+        return False
+    return len(approval.get("passengers") or []) < int(approval.get("travelers") or 1)
+
+
 def parse_flight_reference(message: str, *, flight_ids: list[str] | None = None) -> FlightReference | None:
     """Extract how the message points at a flight; None when it points at nothing."""
     from app.tools.flight_service import parse_flight_number
@@ -349,6 +409,7 @@ def parse_flight_reference(message: str, *, flight_ids: list[str] | None = None)
         time_of_day=_parse_time_of_day(folded),
         departure_time=_parse_clock(folded),
         superlative=_parse_superlative(folded),
+        leg=_parse_leg(folded),
     )
     return None if reference.is_empty else reference
 
@@ -368,6 +429,20 @@ def detect_dialogue_act(state: AgentState, slots: TravelSlots) -> TravelSlots:
 
     if _has(folded, *_CANCEL) and not gives_new_search_details:
         return slots.model_copy(update={"dialogue_act": "cancel"})
+
+    if _approval_needs_names(state):
+        names = parse_traveler_names(message)
+        if names:
+            return slots.model_copy(
+                update={
+                    "dialogue_act": "provide_passengers",
+                    "passenger_names": names,
+                    "origin": None,
+                    "destination": None,
+                    "needs_clarification": False,
+                    "clarification_message": None,
+                },
+            )
 
     shift = parse_date_shift(message)
     if shift is not None and not slots.travel_date and state.flight_search.date:
@@ -437,6 +512,7 @@ class ResolvedFlight:
     status: ResolveStatus
     option: FlightOption | None = None
     candidates: list[FlightOption] = field(default_factory=list)
+    leg: Literal["outbound", "return"] = "outbound"
 
 
 def _hhmm(value: str) -> str:
@@ -472,22 +548,49 @@ def _in_time_of_day(option: FlightOption, label: str) -> bool:
     return hour >= 17
 
 
-def resolve_flight_reference(state: AgentState, reference: FlightReference | None) -> ResolvedFlight:
-    """Map a reference to exactly one outbound option, or explain why it cannot."""
-    results = list(state.flight_search.results)
-    if not results:
+Leg = Literal["outbound", "return"]
+
+
+def _leg_options(state: AgentState, leg: Leg) -> list[FlightOption]:
+    return list(state.flight_search.return_results if leg == "return" else state.flight_search.results)
+
+
+def resolve_flight_reference(
+    state: AgentState,
+    reference: FlightReference | None,
+    *,
+    leg: Leg | None = None,
+) -> ResolvedFlight:
+    """Map a reference to exactly one listed option, or explain why it cannot.
+
+    ``leg`` picks the list (outbound by default). A flight id is looked up in both
+    lists, so tapping a return card works whatever the conversation expected.
+    """
+    leg = leg or (reference.leg if reference and reference.leg else None) or "outbound"
+    if not state.flight_search.results:
         return ResolvedFlight("no_results")
+
+    if reference is not None and reference.flight_id:
+        wanted = reference.flight_id.replace(" ", "").upper()
+        owning_leg: Leg | None = None
+        for candidate_leg in ("outbound", "return"):
+            if any(option.id.upper() == wanted for option in _leg_options(state, candidate_leg)):  # type: ignore[arg-type]
+                owning_leg = candidate_leg  # type: ignore[assignment]
+                break
+        if owning_leg is None:
+            return ResolvedFlight("not_found", candidates=_leg_options(state, leg), leg=leg)
+        leg = owning_leg
+
+    results = _leg_options(state, leg)
+    if not results:
+        return ResolvedFlight("no_results", leg=leg)
     if reference is None or reference.is_empty:
-        return ResolvedFlight("ambiguous", candidates=results)
+        return ResolvedFlight("ambiguous", candidates=results, leg=leg)
 
     candidates = results
     if reference.flight_id:
         wanted = reference.flight_id.replace(" ", "").upper()
         candidates = [option for option in candidates if option.id.upper() == wanted]
-        if not candidates:
-            if any(option.id.upper() == wanted for option in state.flight_search.return_results):
-                return ResolvedFlight("return_leg", candidates=results)
-            return ResolvedFlight("not_found", candidates=results)
 
     if reference.departure_time:
         wanted_time = reference.departure_time
@@ -496,39 +599,45 @@ def resolve_flight_reference(state: AgentState, reference: FlightReference | Non
         else:
             candidates = [option for option in candidates if _hhmm(option.departure_time) == wanted_time]
         if not candidates:
-            return ResolvedFlight("not_found", candidates=results)
+            return ResolvedFlight("not_found", candidates=results, leg=leg)
 
     if reference.time_of_day:
         candidates = [option for option in candidates if _in_time_of_day(option, reference.time_of_day)]
         if not candidates:
-            return ResolvedFlight("not_found", candidates=results)
+            return ResolvedFlight("not_found", candidates=results, leg=leg)
 
     if reference.superlative == "cheapest":
-        return ResolvedFlight("no_prices", candidates=candidates)
+        if any(option.price is None for option in candidates):
+            return ResolvedFlight("no_prices", candidates=candidates, leg=leg)
+        lowest = min(option.price for option in candidates if option.price is not None)
+        winners = [option for option in candidates if option.price == lowest]
+        if len(winners) == 1:
+            return ResolvedFlight("ok", option=winners[0], leg=leg)
+        return ResolvedFlight("ambiguous", candidates=winners, leg=leg)
     if reference.superlative in ("earliest", "latest"):
         ordered = sorted(candidates, key=lambda option: option.departure_time)
-        return ResolvedFlight("ok", option=ordered[0 if reference.superlative == "earliest" else -1])
+        return ResolvedFlight("ok", option=ordered[0 if reference.superlative == "earliest" else -1], leg=leg)
     if reference.superlative in ("shortest", "longest"):
         timed = [(option, _minutes(option)) for option in candidates]
         timed = [(option, minutes) for option, minutes in timed if minutes is not None]
         if not timed:
-            return ResolvedFlight("ambiguous", candidates=candidates)
+            return ResolvedFlight("ambiguous", candidates=candidates, leg=leg)
         best = min(m for _, m in timed) if reference.superlative == "shortest" else max(m for _, m in timed)
         winners = [option for option, minutes in timed if minutes == best]
         if len(winners) == 1:
-            return ResolvedFlight("ok", option=winners[0])
-        return ResolvedFlight("ambiguous", candidates=winners)
+            return ResolvedFlight("ok", option=winners[0], leg=leg)
+        return ResolvedFlight("ambiguous", candidates=winners, leg=leg)
 
     if reference.position is not None:
         # Ordinals count within the narrowed list ("the second morning flight").
         index = reference.position - 1 if reference.position > 0 else len(candidates) + reference.position
         if 0 <= index < len(candidates):
-            return ResolvedFlight("ok", option=candidates[index])
-        return ResolvedFlight("not_found", candidates=results)
+            return ResolvedFlight("ok", option=candidates[index], leg=leg)
+        return ResolvedFlight("not_found", candidates=results, leg=leg)
 
     if len(candidates) == 1:
-        return ResolvedFlight("ok", option=candidates[0])
-    return ResolvedFlight("ambiguous", candidates=candidates)
+        return ResolvedFlight("ok", option=candidates[0], leg=leg)
+    return ResolvedFlight("ambiguous", candidates=candidates, leg=leg)
 
 
 # ---------------------------------------------------------------------------
@@ -637,9 +746,20 @@ def _prepare_selection(state: AgentState, option: FlightOption) -> None:
     from app.agent.approval_flow import cancel_pending_approval
     from app.agent.planning import build_select_and_book_plan
 
+    # Keep what the user already told us (return leg, names) across a switch.
+    kept = state.booking.model_copy(deep=True)
     if state.pending_approval is not None:
+        approval = state.pending_approval
+        kept.passengers = kept.passengers or list(approval.get("passengers") or [])  # type: ignore[arg-type]
+        return_flight = approval.get("return_flight")
+        if isinstance(return_flight, dict) and not kept.return_choice:
+            kept.return_choice = str(return_flight.get("id"))
         cancel_pending_approval(state)
-    state.booking = BookingState()
+    state.booking = BookingState(
+        outbound_choice=option.id,
+        return_choice=kept.return_choice,
+        passengers=kept.passengers,
+    )
     state.step_retry_counts.clear()
     state.user_context[CHOSEN_FLIGHT_KEY] = option.id
     state.current_intent = "book_flight"
@@ -655,6 +775,9 @@ def _unresolved_selection_reply(state: AgentState, resolved: ResolvedFlight, ref
         if sq:
             return "Nuk kam ende fluturime në listë. Më thoni nga ku, për ku dhe kur, dhe ua gjej menjëherë."
         return "There's no list on screen yet — tell me where and when you'd like to fly and I'll find options."
+
+    options = resolved.candidates if resolved.leg == "return" and resolved.candidates else options
+    all_choices = _choices(options, sq=sq)
 
     if resolved.status == "no_prices":
         if sq:
@@ -706,7 +829,21 @@ def answer_flight_question(state: AgentState, slots: TravelSlots) -> str:
         closing = " Ta mbaj këtë?" if sq else " Shall I hold it for you?"
 
     if topic == "price" or (reference and reference.superlative == "cheapest"):
-        return _unresolved_selection_reply(state, ResolvedFlight("no_prices"), reference)
+        if not options or any(option.price is None for option in options):
+            return _unresolved_selection_reply(state, ResolvedFlight("no_prices"), reference)
+        travelers = max(1, state.flight_search.passengers or 1)
+        per = " për person" if sq else " per traveler"
+        if target is not None:
+            if sq:
+                return f"{target.id} kushton {_money(target)}{per}." + closing
+            return f"{target.id} is {_money(target)}{per}." + closing
+        listed = _join([f"{_hhmm(option.departure_time)} {_money(option)}" for option in options], sq=sq)
+        cheapest = min(options, key=lambda option: option.price or 0)
+        if sq:
+            note = f" (× {travelers} udhëtarë)" if travelers > 1 else ""
+            return f"Çmimet{per}{note}: {listed}. Më i liri është {cheapest.id} në {_hhmm(cheapest.departure_time)}." + closing
+        note = f" (× {travelers} travelers)" if travelers > 1 else ""
+        return f"Fares{per}{note}: {listed}. The cheapest is {cheapest.id} at {_hhmm(cheapest.departure_time)}." + closing
 
     if topic == "direct":
         if sq:
@@ -761,6 +898,107 @@ def answer_flight_question(state: AgentState, slots: TravelSlots) -> str:
     return f"Your options are {_choices(options, sq=False)}." + closing
 
 
+def _is_round_trip(state: AgentState) -> bool:
+    return bool(state.flight_search.return_results)
+
+
+def _expected_leg(state: AgentState, reference: FlightReference | None) -> Leg:
+    """Which list "the evening one" points at right now."""
+    if reference is not None and reference.leg:
+        return reference.leg
+    booking = state.booking
+    if (
+        _is_round_trip(state)
+        and state.pending_approval is None
+        and booking.outbound_choice
+        and not booking.return_choice
+    ):
+        return "return"
+    return "outbound"
+
+
+def _money(option: FlightOption) -> str:
+    from app.guardrails.approval import format_money
+
+    return format_money(option.price, option.currency)
+
+
+def _pick_label(option: FlightOption) -> str:
+    price = _money(option)
+    return f"{_hhmm(option.departure_time)} ({option.id}{', ' + price if price else ''})"
+
+
+def _handle_selection(state: AgentState, slots: TravelSlots) -> DialogueOutcome:
+    sq = _sq(state)
+    resolved = resolve_flight_reference(state, slots.flight_ref, leg=_expected_leg(state, slots.flight_ref))
+    if resolved.status != "ok" or resolved.option is None:
+        return DialogueOutcome(reply=_unresolved_selection_reply(state, resolved, slots.flight_ref))
+    option = resolved.option
+
+    if resolved.leg == "return":
+        state.booking.return_choice = option.id
+        if state.pending_approval is not None:
+            from app.guardrails.approval import format_approval_message, set_approval_return_flight
+
+            state.pending_approval = set_approval_return_flight(state, state.pending_approval, option)
+            return DialogueOutcome(reply=format_approval_message(state.pending_approval))
+        outbound_id = state.booking.outbound_choice
+        outbound = next((item for item in state.flight_search.results if item.id == outbound_id), None)
+        if outbound is not None:
+            _prepare_selection(state, outbound)
+            return DialogueOutcome(run_plan=True)
+        choices = _join([_pick_label(item) for item in state.flight_search.results], sq=sq)
+        if sq:
+            return DialogueOutcome(reply=f"Kthimi me {option.id} në {_hhmm(option.departure_time)} u shënua. Cilin fluturim vajtjeje doni? {choices}.")
+        return DialogueOutcome(reply=f"Return on {option.id} at {_hhmm(option.departure_time)} noted. Which flight out? {choices}.")
+
+    needs_return = _is_round_trip(state) and not state.booking.return_choice and state.pending_approval is None
+    if needs_return:
+        state.booking.outbound_choice = option.id
+        choices = _join([_pick_label(item) for item in state.flight_search.return_results], sq=sq)
+        if sq:
+            return DialogueOutcome(
+                reply=f"Vajtja me {option.id} në {_hhmm(option.departure_time)} — në rregull. Tani kthimi: {choices}. Cilin doni?",
+            )
+        return DialogueOutcome(
+            reply=f"Way out: {option.id} at {_hhmm(option.departure_time)}. Now the way back: {choices}. Which one?",
+        )
+
+    _prepare_selection(state, option)
+    return DialogueOutcome(run_plan=True)
+
+
+def _handle_passenger_names(state: AgentState, names: list[str]) -> DialogueOutcome:
+    from app.guardrails.approval import format_money, parse_booking_approval, set_approval_passengers
+
+    sq = _sq(state)
+    if state.pending_approval is None:
+        state.booking.passengers = names
+        if sq:
+            return DialogueOutcome(reply=f"Faleminderit — do t'i vendos në biletë: {_join(names, sq=True)}. Cilin fluturim doni?")
+        return DialogueOutcome(reply=f"Thanks — I'll put {_join(names, sq=False)} on the ticket. Which flight would you like?")
+
+    current = list(state.pending_approval.get("passengers") or [])  # type: ignore[arg-type]
+    combined = (current + [name for name in names if name not in current]) if current else names
+    state.pending_approval = set_approval_passengers(state.pending_approval, combined)
+    approval = parse_booking_approval(state.pending_approval)
+    state.booking.passengers = list(approval.passengers)
+    who = _join(approval.passengers, sq=sq)
+
+    if approval.names_missing:
+        if sq:
+            return DialogueOutcome(reply=f"Faleminderit, {who}. Më duhet edhe {approval.names_missing} emër tjetër.")
+        more = "one more name" if approval.names_missing == 1 else f"{approval.names_missing} more names"
+        return DialogueOutcome(reply=f"Thanks, {who}. I still need {more}.")
+
+    total = format_money(approval.total_price, approval.currency)
+    if sq:
+        tail = f" Totali: {total}." if total else ""
+        return DialogueOutcome(reply=f"Gati — biletat do jenë në emër të {who}.{tail} Shtyp **Pay & book** kur të jesh gati.")
+    tail = f" Total {total}." if total else ""
+    return DialogueOutcome(reply=f"All set — the tickets will be in the name of {who}.{tail} Tap **Pay & book** when you're ready.")
+
+
 def handle_dialogue_act(state: AgentState, slots: TravelSlots) -> DialogueOutcome:
     """Turn a dialogue act into a state change and (maybe) a direct reply."""
     act = slots.dialogue_act
@@ -769,11 +1007,10 @@ def handle_dialogue_act(state: AgentState, slots: TravelSlots) -> DialogueOutcom
     destination_city = _city(state.flight_search.destination)
 
     if act == "select_flight":
-        resolved = resolve_flight_reference(state, slots.flight_ref)
-        if resolved.status == "ok" and resolved.option is not None:
-            _prepare_selection(state, resolved.option)
-            return DialogueOutcome(run_plan=True)
-        return DialogueOutcome(reply=_unresolved_selection_reply(state, resolved, slots.flight_ref))
+        return _handle_selection(state, slots)
+
+    if act == "provide_passengers":
+        return _handle_passenger_names(state, slots.passenger_names)
 
     if act == "ask_about_flights":
         if not state.flight_search.results:

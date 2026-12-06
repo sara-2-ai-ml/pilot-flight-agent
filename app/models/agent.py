@@ -22,6 +22,10 @@ class ChatResponse(BaseModel):
         default=None,
         description="Structured search results (outbound/return) when the reply lists flights",
     )
+    thinking: dict[str, object] | None = Field(
+        default=None,
+        description="What Pilot did this turn (understanding, plan, tools, safety) for the UI",
+    )
     debug: dict[str, object] | None = Field(
         default=None,
         description="Optional diagnostics when DEBUG=true (includes LLM cost counters)",
@@ -30,6 +34,8 @@ class ChatResponse(BaseModel):
 
 class ApprovalRequest(BaseModel):
     conversation_id: str = Field(min_length=1)
+    # Traveler names typed on the approval card (optional if already given in chat).
+    passengers: list[str] | None = Field(default=None, max_length=9)
 
 
 class ApprovalResponse(BaseModel):
@@ -45,6 +51,7 @@ class MockCheckoutRequest(BaseModel):
     card_number: str = Field(min_length=13, max_length=24)
     expiry: str = Field(min_length=4, max_length=7)
     cvc: str = Field(min_length=3, max_length=4)
+    passengers: list[str] | None = Field(default=None, max_length=9)
 
 
 class MockCheckoutResponse(BaseModel):

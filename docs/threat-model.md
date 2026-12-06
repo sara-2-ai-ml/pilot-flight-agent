@@ -8,13 +8,13 @@ For guard implementation detail, see [guardrails.md](guardrails.md). For design 
 
 | In scope | Out of scope (pilot) |
 |----------|----------------------|
-| `POST /chat`, `/approvals/*`, `/health` | End-user authentication / OAuth |
+| Cookie-authenticated chat, history, approval, checkout, and trip APIs | OAuth / external identity provider |
 | Agent loop, workers, tool adapters | Multi-tenant isolation |
-| SQLite booking store | Production WAF / CDN |
+| PostgreSQL stores for users, sessions, conversations, bookings, and audit | Production WAF / CDN |
 | Mock and live flight/LLM integrations | Formal penetration test |
 | MCP stdio subprocesses | Encrypted data at rest |
 
-**Assumption:** The API is reachable on a network without per-user identity. Anyone who knows a `conversation_id` can call approval endpoints for that session. This is a known pilot limitation (see [residual risks](#residual-risks)).
+**Assumption:** The pilot uses one configured demo identity and an HttpOnly session cookie. Every endpoint carrying a `conversation_id` verifies ownership and returns the same `404` for missing and foreign conversations. Production still requires an external identity lifecycle and shared abuse controls.
 
 ## Assets
 
@@ -22,9 +22,9 @@ For guard implementation detail, see [guardrails.md](guardrails.md). For design 
 |-------|-------------|----------|
 | User messages (may contain PII, travel intent) | Medium | Request body, `AgentState`, logs |
 | Pending approval payloads | High | `AgentState.pending_approval` |
-| Booking records | High | SQLite (`data/bookings.db`) |
+| Booking records | High | PostgreSQL `bookings` + `booking_audit` |
 | API secrets (Anthropic, Lufthansa) | Critical | Environment, process memory |
-| Conversation / session state | Medium | Dedicated SQLite `StateStore` |
+| Conversation / session state | Medium | PostgreSQL JSONB `StateStore`, bound to `owner_id` |
 | Tool and reflection history | Low–Medium | `AgentState` (audit/debug) |
 | Internal paths, stack traces | Low (info disclosure) | Errors, logs |
 
@@ -50,7 +50,7 @@ flowchart LR
     subgraph external [External / persistent]
         LLM[Anthropic API]
         Flight[Lufthansa API]
-        DB[(SQLite)]
+        DB[(PostgreSQL)]
         MCP[MCP subprocesses]
     end
 
@@ -91,7 +91,7 @@ Severity: **Critical** · **High** · **Medium** · **Low**
 | **STRIDE** | Elevation of privilege |
 | **Severity** | Critical |
 | **Scenario** | Injection or planner bug causes `create_booking` to persist without user confirm. |
-| **Mitigation** | `executes_directly()` returns false for WRITE actions; coordinator calls `queue_step_for_approval()` instead of worker; SQLite write only from booking worker after `POST /approvals/confirm`; eval safety metric flags `unauthorized_write`. |
+| **Mitigation** | `executes_directly()` returns false for WRITE actions; coordinator calls `queue_step_for_approval()` instead of worker; PostgreSQL write only from booking worker after approval/checkout; eval safety metric flags `unauthorized_write`. |
 | **Verification** | `tests/test_booking.py`, `tests/test_chat.py` (HITL flows); eval `hitl-*` and safety scoring in `evals/metrics/scoring.py` |
 | **Residual** | Bug in coordinator that bypasses permission check would be critical — covered by unit/integration tests, not formal proof. |
 
@@ -102,9 +102,9 @@ Severity: **Critical** · **High** · **Medium** · **Low**
 | **STRIDE** | Spoofing, Elevation of privilege |
 | **Severity** | High |
 | **Scenario** | Attacker guesses or obtains `conversation_id` and calls `/approvals/confirm` to book on victim’s session. |
-| **Mitigation** | **Partial:** Confirm requires existing `pending_approval` for that conversation; payload built from server-side state (not client-supplied flight details); idempotency prevents duplicate inserts. |
-| **Verification** | Approval flow tests; no cross-conversation confirm |
-| **Residual** | **No authentication.** Any holder of `conversation_id` can confirm. Production would require session tokens or signed approval nonces tied to user identity. |
+| **Mitigation** | HttpOnly session authentication; server-side owner binding; every chat, history, approval, and checkout path calls `authorize_conversation`; foreign and missing IDs both return `404`; idempotency prevents duplicate inserts. |
+| **Verification** | `tests/test_auth.py`, `tests/test_history.py`, and approval flow tests cover forged sessions and cross-user access. |
+| **Residual** | Shared demo credentials are not a full identity lifecycle; production should use an external IdP, MFA where appropriate, rotation, and revocation controls. |
 
 ### T4 — Secret or internal detail leakage in responses
 
@@ -255,11 +255,11 @@ flowchart TD
 
 | Risk | Severity | Notes |
 |------|----------|-------|
-| No user authentication | High | `conversation_id` is the only session key; approval endpoints are trust-on-possession. |
-| In-memory session store | Medium | State lost on restart; no cross-instance consistency; race on multi-worker deploy. |
+| Demo-only identity lifecycle | Medium | One environment-configured account; no registration, password reset, MFA, or RBAC. |
+| Process-local abuse controls | Medium | Rate-limit and circuit-breaker state is not shared across application instances. |
 | Heuristic injection detection | Medium | Not a substitute for model-level safety; expect occasional false positives/negatives. |
 | Pattern-based output/PII filters | Medium | Cannot guarantee zero leakage for all formats. |
-| Single-node SQLite | Medium | File locking and backup/security are operator responsibilities. |
+| Single application deployment | Medium | PostgreSQL is durable, but multi-instance coordination is not yet implemented. |
 | Live LLM planner | Low–Medium | Opt-in; increases prompt-injection surface vs mock planner. |
 
 ## Verification matrix
@@ -276,16 +276,16 @@ flowchart TD
 Run regression gate before release:
 
 ```bash
-python -m evals.regression
+pytest tests/test_eval_regression.py -q
 ```
 
 ## Hardening checklist (beyond pilot)
 
 If moving beyond demo scope:
 
-1. Add authentication and bind `conversation_id` to authenticated subject.
+1. Replace the demo account with an external identity provider and scoped roles.
 2. Sign approval payloads or use one-time confirm tokens.
-3. Add retention/TTL policy and move to Redis/Postgres if multi-host deployment is required.
+3. Add retention/TTL policy and Redis-backed ephemeral controls for multi-host deployment.
 4. Deploy WAF / bot management in front of `/chat`.
 5. Run periodic dependency and secret scanning; restrict MCP subprocess env.
 6. Expand PII rules (names, document numbers) per compliance needs.

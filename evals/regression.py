@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from evals.datasets.regression import (
     RegressionCaseEntry,
@@ -60,7 +59,6 @@ def check_regression_thresholds(
 
 def run_regression_evals(
     *,
-    booking_db_path: str | Path | None = None,
     manifest: RegressionManifest | None = None,
     enforce_thresholds: bool = True,
 ) -> EvalRunSummary:
@@ -72,7 +70,6 @@ def run_regression_evals(
         run_eval_case(
             entry.case,
             category=entry.category,
-            booking_db_path=booking_db_path,
         )
         for entry in entries
     ]

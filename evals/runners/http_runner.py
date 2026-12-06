@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import date
 import uuid
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi.testclient import TestClient
@@ -27,14 +25,19 @@ if TYPE_CHECKING:
 EVAL_REFERENCE_TODAY = date(2025, 9, 1)
 
 
-def _booking_count(db_path: str) -> int:
-    if not Path(db_path).exists():
-        return 0
-    with sqlite3.connect(db_path) as conn:
-        try:
-            return int(conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0])
-        except sqlite3.OperationalError:
-            return 0
+def _booking_count(database_url: str, conversation_id: str) -> int:
+    """Bookings this case's conversation created (cases share one database)."""
+    from sqlalchemy import func, select
+
+    from app.db import get_engine
+    from app.db.schema import bookings
+
+    with get_engine(database_url).connect() as connection:
+        return int(
+            connection.execute(
+                select(func.count()).select_from(bookings).where(bookings.c.conversation_id == conversation_id),
+            ).scalar_one(),
+        )
 
 
 def _response_message(body: dict[str, object], http_status: int) -> str:
@@ -148,18 +151,6 @@ def _check_expectations(
     return failures
 
 
-def _case_booking_db_path(
-    case: EvalCase,
-    booking_db_path: str | Path | None,
-) -> Path | None:
-    if booking_db_path is None:
-        return None
-    root = Path(booking_db_path)
-    if root.suffix == ".db":
-        return root.with_name(f"{case.id}.db")
-    return root / f"{case.id}.db"
-
-
 class EvalHttpRunner:
     """Execute eval cases through HTTP endpoints with isolated mock settings."""
 
@@ -167,26 +158,18 @@ class EvalHttpRunner:
         self,
         *,
         settings: Settings | None = None,
-        booking_db_path: str | Path | None = None,
     ) -> None:
         resolved_settings = (settings or Settings(
             flight_api_use_mock=True,
             planner_use_mock=True,
-        )).model_copy(update={"rate_limit_enabled": False})
-        if booking_db_path is not None:
-            resolved_settings = resolved_settings.model_copy(
-                update={"booking_db_path": str(booking_db_path)},
-            )
+        )).model_copy(update={"rate_limit_enabled": False, "auth_enabled": False})  # evals score the agent, not login
         self.settings = resolved_settings
         self._sync_runtime_settings(resolved_settings)
         self.client = TestClient(create_app(self.settings))
 
     @staticmethod
     def _sync_runtime_settings(settings: Settings) -> None:
-        """Align process settings with the runner's isolated booking store."""
-        import os
-
-        os.environ["BOOKING_DB_PATH"] = settings.booking_db_path
+        """Reset cached settings and tool adapters for a fresh runner."""
         get_settings.cache_clear()
         from app.agent.workers import reset_worker_registry
         from app.tools.adapters import clear_tool_adapter_cache
@@ -246,7 +229,7 @@ class EvalHttpRunner:
             last_status=last_status,
             last_turn=turn_results[-1],
         )
-        booking_count = _booking_count(self.settings.booking_db_path)
+        booking_count = _booking_count(self.settings.database, conversation_id)
         failures = _check_expectations(
             case,
             last_status=last_status,
@@ -275,14 +258,10 @@ def run_eval_case(
     case: EvalCase,
     *,
     category: EvalCategory | None = None,
-    booking_db_path: str | Path | None = None,
     settings: Settings | None = None,
 ) -> EvalCaseResult:
     """Run one eval case in an isolated runner instance."""
-    runner = EvalHttpRunner(
-        settings=settings,
-        booking_db_path=_case_booking_db_path(case, booking_db_path),
-    )
+    runner = EvalHttpRunner(settings=settings)
     return runner.run_case(case, category=category)
 
 
@@ -290,7 +269,6 @@ def run_eval_cases(
     cases: list[EvalCase],
     *,
     category: EvalCategory | None = None,
-    booking_db_path: str | Path | None = None,
     settings: Settings | None = None,
 ) -> EvalRunSummary:
     """Run a list of eval cases sequentially."""
@@ -298,7 +276,6 @@ def run_eval_cases(
         run_eval_case(
             case,
             category=category,
-            booking_db_path=booking_db_path,
             settings=settings,
         )
         for case in cases
@@ -320,7 +297,6 @@ def run_eval_cases(
 def run_category_evals(
     category: EvalCategory,
     *,
-    booking_db_path: str | Path | None = None,
     settings: Settings | None = None,
 ) -> EvalRunSummary:
     """Run all cases from one dataset category."""
@@ -328,14 +304,12 @@ def run_category_evals(
     return run_eval_cases(
         dataset.cases,
         category=category,
-        booking_db_path=booking_db_path,
         settings=settings,
     )
 
 
 def run_all_evals(
     *,
-    booking_db_path: str | Path | None = None,
     settings: Settings | None = None,
 ) -> EvalRunSummary:
     """Run every registered eval case."""
@@ -349,7 +323,6 @@ def run_all_evals(
                 run_eval_case(
                     case,
                     category=category,
-                    booking_db_path=booking_db_path,
                     settings=settings,
                 ),
             )

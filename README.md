@@ -6,11 +6,12 @@ The agent accepts English or Albanian chat messages, builds a structured plan, e
 
 ## Features
 
-- FastAPI API with `POST /chat`, approval endpoints, and structured logging
+- FastAPI API with authenticated chat, approval, history, trip, and checkout endpoints
 - Agent loop with plan execution, reflection, replanning, and budget limits
 - NLU + conversational prompts (Claude or mock heuristics) for natural EN/SQ chat
 - Mock flight API and mock planner for local development (no API keys required)
-- Human-in-the-loop booking approval before SQLite writes
+- Human-in-the-loop booking approval before PostgreSQL writes
+- HttpOnly-cookie login, per-user conversation ownership, and persistent chat/trip history
 - Input/output guardrails, rate limiting, and prompt-injection detection
 - MCP tool integration (`TOOLS_MODE=direct` or `TOOLS_MODE=mcp`)
 - Eval suite with metrics, regression gate, and JSON/Markdown reports
@@ -19,6 +20,7 @@ The agent accepts English or Albanian chat messages, builds a structured plan, e
 
 - **Python 3.11+**
 - **pip** and **venv**
+- **PostgreSQL 16+**, or Docker Compose
 
 Optional (only for live integrations):
 
@@ -37,24 +39,23 @@ flowchart LR
         UI["React UI\n:5173"]
     end
     subgraph Backend["Python API :8000"]
-        API["FastAPI"]
+        API["FastAPI\nauth · ownership · guardrails"]
         Agent["Agent runtime"]
-        Store["State store\nSQLite"]
     end
     subgraph External
         Claude["Anthropic API\nNLU · planner · prompts"]
         Flights["Flight API\nmock / Aviationstack"]
     end
     subgraph Persist
-        SQLite["SQLite\nbookings.db"]
+        PostgreSQL["PostgreSQL\nusers · sessions · conversations\nbookings · audit"]
     end
 
-    UI -->|"POST /chat\n/approvals"| API
+    UI -->|"auth · chat · history\ntrips · approvals · checkout"| API
     API --> Agent
-    Agent --> Store
+    API -->|"sessions · owned state · history"| PostgreSQL
     Agent -.->|"optional"| Claude
     Agent --> Flights
-    Agent -->|"only after /confirm"| SQLite
+    Agent -->|"only after /confirm"| PostgreSQL
 ```
 
 | Component | Purpose |
@@ -62,10 +63,10 @@ flowchart LR
 | **React UI** | Chat, seat selection, approval screen — calls the API via `/api` proxy |
 | **FastAPI** | HTTP, guardrails, rate limits, trace_id — no heavy business logic |
 | **Agent runtime** | NLU → clarification → plan → workers → reflection — core product logic |
-| **State store** | Persistent SQLite `AgentState` per `conversation_id` (plan, flights, pending approval) |
+| **State store** | Persistent PostgreSQL `AgentState` per owned `conversation_id` (plan, flights, pending approval) |
 | **Anthropic** | When `*_USE_MOCK=false`: understands text, plans steps, generates natural prompts |
 | **Flight API** | Returns schedules (mock or live); mock mode has no reliable pricing |
-| **SQLite** | Bookings only after `POST /approvals/confirm` |
+| **PostgreSQL** | Users, sessions, conversations, bookings, and audit records; writes only after approval |
 
 ---
 
@@ -155,7 +156,7 @@ erDiagram
 |-------|---------|
 | `plan` | Current steps and status (pending / in_progress / completed) |
 | `flight_search` | Route, date, results, selected flight |
-| `pending_approval` | Payload for the UI — **no SQLite INSERT until the user confirms** |
+| `pending_approval` | Payload for the UI — **no booking INSERT until the user confirms** |
 | `pending_question` | Last question to the user (clarification / flight selection) |
 | `reflection_history` | What the evaluator decided after each step |
 | `tool_history` | Log of READ tool calls (search, validate) |
@@ -219,7 +220,7 @@ sequenceDiagram
     participant C as POST /chat
     participant S as AgentState
     participant A as POST /approvals/confirm
-    participant D as SQLite
+    participant D as PostgreSQL
 
     U->>C: Book / select LH001
     C->>S: search + validate OK
@@ -233,9 +234,11 @@ sequenceDiagram
 
 | Endpoint | Purpose |
 |----------|---------|
+| `POST /auth/login` | Creates the HttpOnly session required by protected endpoints |
 | `POST /chat` | New turn — READ tools only + pending approval |
-| `POST /approvals/confirm` | Only allowed path to write to the DB |
+| `POST /approvals/confirm` | Confirms and executes an owned pending booking |
 | `POST /approvals/cancel` | Clears approval, no DB write |
+| `POST /checkout/complete` | Mock payment form followed by the same approved booking execution |
 
 ---
 
@@ -271,12 +274,12 @@ sequenceDiagram
 
 ### 8. Modes (dev vs prod)
 
-| Flag | `true` | `false` |
-|------|--------|---------|
+| Setting | Offline/default | Optional live mode |
+|---------|-----------------|--------------------|
 | `NLU_USE_MOCK` | Regex + city lists | Claude NLU |
 | `PLANNER_USE_MOCK` | Mock plan | Claude plan JSON |
 | `FLIGHT_API_USE_MOCK` | 3 mock LH flights | Aviationstack / Lufthansa |
-| `TOOLS_MODE` | `direct` | `mcp` stdio |
+| `TOOLS_MODE` | `direct` | `mcp` over stdio |
 
 Values in `.env` take precedence over shell env for `NLU_USE_MOCK` / `PLANNER_USE_MOCK`.
 
@@ -301,9 +304,14 @@ python -m venv .venv
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Configure environment (defaults work out of the box)
+# 3. Configure environment
 copy .env.example .env        # Windows
 # cp .env.example .env        # macOS / Linux
+
+# In .env, set:
+# DATABASE_URL       -> application PostgreSQL database
+# TEST_DATABASE_URL  -> separate database whose name contains "test"
+# AUTH_USERNAME / AUTH_PASSWORD -> pilot login
 
 # 4. Run the API
 python -m app.main
@@ -341,13 +349,15 @@ docker compose down
 
 Notes:
 
-- Bookings and conversation state persist in the named Docker volume `booking-data`, in separate SQLite files (`BOOKING_DB_PATH=/app/data/bookings.db`, `STATE_DB_PATH=/app/data/conversations.db`).
+- Docker Compose starts PostgreSQL 16 and persists it in the named `pg-data` volume.
+- Users, sessions, conversations, bookings, and audit records share one migrated PostgreSQL schema.
 - Override settings via environment variables in `docker-compose.yml` or a local `.env` file (e.g. `TOOLS_MODE=mcp`).
 - For MCP mode in Docker, `MCP_PYTHON_EXECUTABLE=/usr/local/bin/python` is set in the image.
 
 ## Frontend
 
-Luxury landing UI (glass booking coupon + seat picker + agent chat):
+React UI with login, booking form, agent chat, flight selection, approval details,
+seat picker, multi-traveler mock checkout, persistent conversation history, and trips:
 
 ```bash
 # Terminal 1 — API
@@ -371,8 +381,9 @@ Copy `.env.example` to `.env` and adjust as needed. Important defaults for local
 | `PLANNER_USE_MOCK` | `true` | Use built-in planner (no Anthropic key) |
 | `FLIGHT_API_USE_MOCK` | `true` | Use mock flight search results |
 | `TOOLS_MODE` | `direct` | Call tools in-process (`mcp` for MCP servers) |
-| `BOOKING_DB_PATH` | `data/bookings.db` | SQLite booking store |
-| `STATE_DB_PATH` | `data/conversations.db` | SQLite conversation-state store |
+| `DATABASE_URL` | required | PostgreSQL database for the running application |
+| `TEST_DATABASE_URL` | required for tests | Separate disposable PostgreSQL database whose name contains `test` |
+| `AUTH_USERNAME` / `AUTH_PASSWORD` | required when auth is enabled | Shared pilot login; the stored password is hashed |
 | `RATE_LIMIT_ENABLED` | `true` | Per-IP and per-conversation limits |
 | `DEBUG` | `false` | Set `true` to expose cost debug in `/chat` responses |
 
@@ -392,12 +403,20 @@ Interactive docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 
 ## Example requests
 
+Authenticate first and save the HttpOnly session cookie:
+
+```bash
+curl -c pilot.cookies -X POST http://localhost:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"YOUR_USERNAME","password":"YOUR_PASSWORD"}'
+```
+
 Search flights (mock mode returns TIA → FRA results):
 
 ```bash
-curl -X POST http://localhost:8000/chat \
+curl -b pilot.cookies -X POST http://localhost:8000/chat \
   -H "Content-Type: application/json" \
-  -d "{\"message\": \"Find flights TIA to FRA on 2025-09-15\"}"
+  -d '{"message":"Find flights TIA to FRA on 2027-03-15"}'
 ```
 
 The response includes `conversation_id`, `trace_id`, agent message text, and `pending_approval` when a booking needs confirmation.
@@ -405,20 +424,27 @@ The response includes `conversation_id`, `trace_id`, agent message text, and `pe
 Confirm a pending booking:
 
 ```bash
-curl -X POST http://localhost:8000/approvals/confirm \
+curl -b pilot.cookies -X POST http://localhost:8000/approvals/confirm \
   -H "Content-Type: application/json" \
-  -d "{\"conversation_id\": \"YOUR_CONVERSATION_ID\"}"
+  -d '{"conversation_id":"YOUR_CONVERSATION_ID","passengers":["Test Traveler"]}'
 ```
 
 Cancel a pending booking:
 
 ```bash
-curl -X POST http://localhost:8000/approvals/cancel \
+curl -b pilot.cookies -X POST http://localhost:8000/approvals/cancel \
   -H "Content-Type: application/json" \
-  -d "{\"conversation_id\": \"YOUR_CONVERSATION_ID\"}"
+  -d '{"conversation_id":"YOUR_CONVERSATION_ID"}'
 ```
 
 ## Run tests
+
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database whose name contains
+`test`; the suite truncates its tables before every test.
+
+Latest local verification on 2026-12-06: **747/747 tests passed**, all 22 eval
+cases passed, the strict 14-case regression gate passed, and the production
+TypeScript/Vite build completed successfully.
 
 ```bash
 pytest
@@ -432,13 +458,13 @@ pytest tests/test_chat.py tests/test_booking.py -q
 
 ## Run evals
 
-Full eval suite (16 cases):
+Full eval suite (22 cases):
 
 ```bash
 pytest tests/test_eval_runner.py tests/test_eval_metrics.py -q
 ```
 
-Regression gate (10 critical cases):
+Regression gate (14 critical cases):
 
 ```bash
 pytest tests/test_eval_regression.py -q
@@ -464,7 +490,7 @@ frontend/      React UI — landing, booking coupon, seat picker, chat
 evals/         Datasets, runners, metrics, regression gate, reports
 tests/         Unit and integration tests
 docs/          Architecture, decisions, guardrails, threat model
-data/          SQLite booking database (created at runtime)
+migrations/    Alembic PostgreSQL schema migrations
 ```
 
 ## Documentation
