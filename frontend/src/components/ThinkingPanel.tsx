@@ -162,10 +162,7 @@ export function ThinkingPanel({ thinking }: { thinking: Thinking }) {
       >
         <BrainCircuit size={13} aria-hidden="true" />
         {tr("How Pilot thought", "Si mendoi Pilot")}
-        <span className="thinking__meta">
-          · {took}
-          {thinking.cost_usd ? ` · ${formatUsd(thinking.cost_usd)}` : ""}
-        </span>
+        <span className="thinking__meta">· {took}</span>
         <ChevronDown size={13} aria-hidden="true" className="thinking__chevron" />
       </button>
 
