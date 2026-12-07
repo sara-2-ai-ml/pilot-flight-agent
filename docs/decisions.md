@@ -241,6 +241,133 @@ Status key: **Accepted** — implemented and current.
 
 ---
 
+## ADR-014 — Europe-only coverage with the nearest airport
+
+**Status:** Accepted
+
+**Context:** Users name towns, not airports ("Lushnjë", "Fier"), whole countries ("Greece"), or places Pilot can't serve ("Toronto"). Guessing silently gives wrong trips; refusing gives dead ends.
+
+**Decision:** Coverage is limited to a curated European table (124 airports in 39 countries). A town without an airport maps to the nearest airport by distance, and Pilot says so in the reply. A country asks which city, offering its main airports. A place outside Europe gets a plain answer that Pilot covers Europe only, instead of an error.
+
+**Consequences:**
+
+- Every route the planner sees is serviceable
+- Users always know when Pilot swapped their town for an airport
+- Adding a region later means extending the table, not the agent
+
+**References:** `app/core/europe_airports.py`, `app/agent/coverage.py`, `tests/test_coverage.py`
+
+---
+
+## ADR-015 — Two Claude models behind one entry point
+
+**Status:** Accepted
+
+**Context:** A single large model for every step made replies slow (several seconds per turn). Understanding a message and wording a short reply don't need the planner's model.
+
+**Decision:** Every Claude call goes through `create_message()`. Understanding and reply wording use the fast model (`ANTHROPIC_FAST_MODEL`, Haiku 5.5); planning uses `ANTHROPIC_MODEL` (Sonnet 5.5). The fixed system instructions are cached (`cache_control: ephemeral`), JSON output is kept compact, and a retired or unavailable fast model falls back to the main model. Each call is recorded with its tokens and an estimated cost from `MODEL_PRICES`.
+
+**Consequences:**
+
+- Lower latency and cost per turn
+- One place to change models, caching, and pricing
+- Per-call time and cost are visible in the `thinking` payload
+- Prices in `MODEL_PRICES` must be kept up to date by hand
+
+**References:** `app/core/claude.py`, `app/core/turn_insights.py`, `app/config.py`
+
+---
+
+## ADR-016 — Stream progress, not tokens
+
+**Status:** Accepted
+
+**Context:** Users waited on a silent spinner. Streaming model tokens would feel faster, but those tokens would reach the browser before the output guardrails ran.
+
+**Decision:** `POST /chat/stream` (Server-Sent Events) sends progress stages while the turn runs (`understanding`, `planning`, `searching`, `phrasing`) and then the whole reply once, after the outbound guards. `POST /chat` stays as the plain contract, and the UI falls back to it when streaming isn't available.
+
+**Consequences:**
+
+- The wait is visible without weakening the output guard
+- Both endpoints share the same handler code and response body
+- No word-by-word typing effect
+
+**References:** `app/api/chat.py`, `frontend/src/api/client.ts`, `tests/test_streaming_and_cost.py`
+
+---
+
+## ADR-017 — Suggest learned preferences, never assume them
+
+**Status:** Accepted
+
+**Context:** Many users fly from the same airport. Filling it in silently would surprise someone travelling from elsewhere and would hide a decision from them.
+
+**Decision:** After at least two searches from the same airport (and no tie), Pilot stores it as the usual departure and, when a later message has no origin, asks whether to use it again (yes / no, or name another city). A "no" is remembered for that conversation. Users can see and forget the preference (`/me/preferences`, History drawer).
+
+**Consequences:**
+
+- Fewer questions for repeat users, with the user still in control
+- One small per-user table, separate from conversation state
+- Preferences never block a reply: failures are logged and ignored
+
+**References:** `app/agent/preferences.py`, `app/api/preferences.py`, `migrations/versions/0002_user_preferences.py`
+
+---
+
+## ADR-018 — Public website, sign-in on the first protected action
+
+**Status:** Accepted
+
+**Context:** A login wall on the first screen stops recruiters and visitors from seeing what the project does.
+
+**Decision:** The landing page is public. The API stays fully protected; the website opens the sign-in card when the visitor first searches or chats, then continues that action after sign-in.
+
+**Consequences:**
+
+- Visitors can look around without an account
+- No API endpoint became public
+- The frontend must remember the pending action across the sign-in step
+
+**References:** `frontend/src/App.tsx`, `frontend/src/components/LoginScreen.tsx`
+
+---
+
+## ADR-019 — Website language vs reply language
+
+**Status:** Accepted
+
+**Context:** The website has an SQ | EN switch, but people may type in either language regardless of the switch. Some messages are written by the website itself (search form, quick replies), in fixed English commands.
+
+**Decision:** The UI text follows the switch (remembered in the browser; Albanian browsers start in Albanian). Typed messages are answered in the language they're written in. Messages the website writes carry `reply_language`, so their answers follow the switch.
+
+**Consequences:**
+
+- Pilot answers the way the person writes, and website buttons stay in the chosen language
+- Website commands stay in one fixed form that the parser understands
+- Albanian dates are spelled out in code, because some browsers lack Albanian date names
+
+**References:** `frontend/src/i18n.tsx`, `app/models/agent.py` (`ChatRequest.reply_language`), `app/agent/loop.py`
+
+---
+
+## ADR-020 — Point out the cheapest flight, never pick it
+
+**Status:** Accepted
+
+**Context:** "Book the cheapest flight" could be read as permission to choose. But the cheapest flight may leave at a bad hour or have worse conditions, and which flight to take is the customer's decision.
+
+**Decision:** A price question lists every flight, marks the cheapest on the card (`flight_options.focus = "cheapest"`), and says which one it is. Nothing is selected and no approval is queued until the customer picks a flight. If Pilot first has to ask about the trip, the price question is remembered until the search runs. With a schedule-only flight API (no fares), Pilot says so and offers the schedule.
+
+**Consequences:**
+
+- The customer stays in charge of the choice, in line with HITL (ADR-005)
+- One extra click for customers who really wanted the cheapest
+- The 'ambiguous-cheapest-fare' eval now expects the listed flights with the cheapest pointed out
+
+**References:** `app/agent/reflection.py`, `frontend/src/components/FlightResults.tsx`, `tests/test_cheapest.py`
+
+---
+
 ## Deferred / out of scope (pilot)
 
 | Topic | Rationale |
@@ -249,6 +376,8 @@ Status key: **Accepted** — implemented and current.
 | OAuth / external identity provider | HttpOnly session auth and ownership are implemented, but provisioning remains a single demo account |
 | Autonomous WRITE after risk scoring | Explicit HITL chosen for trust and auditability (ADR-005) |
 | Multi-agent planner swarm | Single planner + workers meets scope and eval stability |
+| Coverage outside Europe | Kept to one curated region until the airport table and fares are extended (ADR-014) |
+| Daily spend cap for a public demo | Agent budgets limit one conversation; a global daily cap is still to do before a public deploy |
 
 ---
 

@@ -1,6 +1,7 @@
 """Agent domain models — state, intent, evaluation."""
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -10,6 +11,14 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = Field(
         default=None,
         description="Existing conversation id; a new one is created if omitted",
+    )
+    reply_language: Literal["en", "sq"] | None = Field(
+        default=None,
+        description=(
+            "Reply in this language for this turn. The website sends it for messages it writes "
+            "itself (search form, quick replies) in the visitor's chosen language; typed "
+            "messages leave it out and Pilot answers in the language they were written in."
+        ),
     )
 
 
@@ -21,6 +30,10 @@ class ChatResponse(BaseModel):
     flight_options: dict[str, object] | None = Field(
         default=None,
         description="Structured search results (outbound/return) when the reply lists flights",
+    )
+    trip: dict[str, object] | None = Field(
+        default=None,
+        description="The trip the listed flights belong to; null when there is no current trip",
     )
     thinking: dict[str, object] | None = Field(
         default=None,

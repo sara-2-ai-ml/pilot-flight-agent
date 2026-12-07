@@ -227,7 +227,7 @@ def test_chat_e2e_mock_ask_user_pauses_plan() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body.get("pending_approval") is None
-    assert "schedule" in body["message"].lower()
+    assert "cheapest:" in body["message"].lower()  # pointed out, not picked
 
     state = get_state_store().get(conversation_id)
     assert state is not None
@@ -254,7 +254,7 @@ def test_chat_e2e_mock_cancel_flow(tmp_path) -> None:
     cancel = client.post("/approvals/cancel", json={"conversation_id": conversation_id})
     assert cancel.status_code == 200
     assert cancel.json()["success"] is True
-    assert cancel.json()["message"] == "Booking request cancelled."
+    assert cancel.json()["message"].startswith("Booking request cancelled.")
     assert row_count() == 0
 
     state = get_state_store().get(conversation_id)

@@ -94,6 +94,8 @@ class _ScriptedClient:
         class _Messages:
             def create(self, **kwargs):
                 system = kwargs.get("system", "")
+                if isinstance(system, list):  # cached system prompt blocks
+                    system = " ".join(block["text"] for block in system)
                 is_planner = "plan" in system.lower() and "steps" in system.lower()
                 return _Response(outer.planner_text if is_planner else outer.nlu_text)
 

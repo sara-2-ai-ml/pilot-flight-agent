@@ -4,7 +4,7 @@ System design for the Pilot Flight Agent — aligned with the current codebase.
 
 ## Overview
 
-The system is a **stateful agentic flight booking API**. Authenticated users send natural-language messages in English or Albanian. The runtime plans structured steps, delegates to domain workers, evaluates each step, and returns a response. **Write operations** (booking creation) require explicit human approval before any PostgreSQL write.
+The system is a **stateful agentic flight booking API** for routes inside Europe. Authenticated users send natural-language messages in English or Albanian; the public website (landing page, SQ | EN switch) asks for sign-in only when the visitor searches or chats. The runtime plans structured steps, delegates to domain workers, evaluates each step, and returns a response. **Write operations** (booking creation) require explicit human approval before any PostgreSQL write.
 
 Design goals:
 
@@ -19,7 +19,7 @@ Design goals:
 ```mermaid
 flowchart TB
     User["User (EN / SQ)"]
-    API["FastAPI API\nauth · chat · history · trips\napprovals · checkout · health"]
+    API["FastAPI API\nauth · chat (+ SSE) · history · trips\napprovals · checkout · preferences · health"]
     Guards["Guardrails\ninput · rate limit · output · PII"]
     Loop["Agent loop\nplan · execute · evaluate"]
     Coord["Coordinator\nstep selection · HITL gate"]
@@ -28,7 +28,8 @@ flowchart TB
     FlightSvc["Flight services\nmock / Lufthansa API"]
     BookingSvc["Booking service\nPostgreSQL + audit"]
     MCP["MCP servers\nstdio subprocesses"]
-    Store["PostgreSQL\nusers + sessions + AgentState"]
+    Store["PostgreSQL\nusers + sessions + AgentState\n+ user preferences"]
+    Claude["Anthropic API\nHaiku 5.5: understand + word\nSonnet 5.5: plan"]
 
     User -->|HTTP| API
     API --> Guards
@@ -42,6 +43,7 @@ flowchart TB
     MCP --> FlightSvc
     MCP --> BookingSvc
     Loop --> Store
+    Loop -.->|"when *_USE_MOCK=false"| Claude
     API --> Store
 ```
 
@@ -100,13 +102,27 @@ sequenceDiagram
     Approve-->>C: booking id
 ```
 
-Cancel via `POST /approvals/cancel` clears approval state and skips the booking step without creating a booking row.
+Cancel via `POST /approvals/cancel` clears approval state and skips the booking step without creating a booking row. After a cancel or a confirmed booking the old trip is marked closed, so the next message is not read against the previous route.
+
+### `POST /chat/stream`
+
+The same turn as `POST /chat`, delivered as Server-Sent Events. The turn runs on a worker thread (with the request's context copied), and progress callbacks emit `status` events: `received`, `understanding`, `planning`, `searching`, `phrasing`. A single `done` event then carries the exact `ChatResponse` body; failures send one `error` event with the `trace_id`.
+
+Raw model tokens are **not** streamed: the reply is sent whole, after the outbound guards have checked it.
+
+### Language of the reply
+
+The reply follows the language of the message (`AgentState.language`). The website sends `reply_language` (`en` | `sq`) only on messages it writes itself (search form, quick replies, flight buttons), so those are answered in the language picked with the SQ | EN switch.
 
 ## Agent runtime
 
 | Component | Module | Responsibility |
 |-----------|--------|----------------|
-| **Loop** | `app/agent/loop.py` | One chat turn: load state, plan, execute until pause, save state |
+| **Loop** | `app/agent/loop.py` | One chat turn: load state, understand, check coverage, plan, execute until pause, save state |
+| **NLU** | `app/agent/nlu.py` | Intent, route, dates, travelers, dialogue act; Claude (fast model) or heuristics |
+| **Coverage** | `app/agent/coverage.py`, `app/core/europe_airports.py` | 124 European airports in 39 countries; towns → nearest airport (haversine), stated openly; country → asks which city; outside Europe → clear answer |
+| **Conversational prompts** | `app/agent/conversational_prompts.py` | Questions and short replies in the user's language; Claude (fast model) or templates |
+| **Preferences** | `app/agent/preferences.py` | Usual departure airport per user (≥ 2 searches, no tie); suggested, never assumed |
 | **Coordinator** | `app/agent/coordinator.py` | Pick next step, delegate to worker, queue WRITE approvals |
 | **Planner** | `app/agent/planning.py` | Mock or LLM planner → structured `Plan` JSON |
 | **Evaluator** | `app/agent/reflection.py` | After each step: CONTINUE, RETRY, REPLAN, ASK_USER, FAIL |
@@ -160,14 +176,14 @@ MCP servers live under `app/mcp/servers/` (`lufthansa_server`, `booking_server`)
 
 | Area | Fields |
 |------|--------|
-| Session | `conversation_id`, `trace_id`, `user_message`, `language` |
+| Session | `conversation_id`, `trace_id`, `user_message`, `language`, recent conversation |
 | Planning | `plan` (`Plan`, steps, statuses) |
 | Domain | `flight_search`, `booking` |
 | Control | `pending_approval`, `pending_question`, `iteration_count` |
 | History | `tool_history`, `reflection_history` |
-| Budget | `step_retry_counts`, `replan_count`, token/LLM counters |
+| Budget | `step_retry_counts`, `replan_count`, token/LLM counters, `llm_cost_usd` |
 
-State persists as JSONB in PostgreSQL configured by `DATABASE_URL`. HTTP handlers and `run_chat()` share the same store via `get_state_store()`; `InMemoryStateStore` remains available for isolated tests. Authentication sessions, ownership, bookings, and audit rows use the same migrated schema.
+State persists as JSONB in PostgreSQL configured by `DATABASE_URL`. Learned preferences live in their own `user_preferences` table (migration `0002_user_preferences`), keyed by user, not by conversation. HTTP handlers and `run_chat()` share the same store via `get_state_store()`; `InMemoryStateStore` remains available for isolated tests. Authentication sessions, ownership, bookings, and audit rows use the same migrated schema.
 
 ## Security architecture
 
@@ -176,7 +192,7 @@ Guards run at the **API boundary** (`app/guardrails/chain.py`), before and after
 **Identity and ownership**
 
 1. `POST /auth/login` verifies the configured pilot account and sets an HttpOnly session cookie.
-2. `require_user()` protects every endpoint except `/health` and login.
+2. `require_user()` protects every endpoint except `/health` and login. The website itself is public; it opens the sign-in card on the first protected action and continues that action afterwards.
 3. `authorize_conversation()` binds chat, approvals, checkout, history, and trips to `owner_id`.
 4. Missing and foreign conversation or booking IDs both return `404` to prevent enumeration.
 
@@ -210,6 +226,8 @@ Every HTTP request gets a `trace_id` (`X-Trace-Id` header).
 | Middleware | `app/core/middleware.py` | Request start/complete, latency |
 | Tracing | `app/core/tracing.py` | Spans: request, plan, worker, tool |
 | Metrics | `app/core/metrics.py` | Turn/session tool and LLM counters |
+| Claude calls | `app/core/claude.py` | One entry point for every Claude call: model choice, prompt caching, fallback when a model is unavailable, per-call token cost |
+| Turn insights | `app/core/turn_insights.py` | Per-turn record of Claude calls, fallbacks, and progress stages; feeds the `thinking` payload and `/chat/stream` |
 | Cost | `app/core/cost.py` | Token usage (debug payload when `DEBUG=true`) |
 | Logging | `app/core/logging.py` | Structured JSON logs with `trace_id` |
 
@@ -225,6 +243,8 @@ Every HTTP request gets a `trace_id` (`X-Trace-Id` header).
 
 Failed external calls map to user-safe messages; circuit-open failures surface as evaluator `FAIL`, not raw stack traces.
 
+If Claude can't be reached for understanding, planning, or wording, that step falls back to the built-in rules and the turn is marked `limited` (`thinking.mode`); search and booking keep working.
+
 ## API surface
 
 | Method | Path | Purpose |
@@ -234,6 +254,9 @@ Failed external calls map to user-safe messages; circuit-open failures surface a
 | `POST` | `/auth/logout` | Revoke the current session |
 | `GET` | `/auth/me` | Read the authenticated identity |
 | `POST` | `/chat` | User message → agent turn |
+| `POST` | `/chat/stream` | Same turn as Server-Sent Events (status, then done) |
+| `GET` | `/me/preferences` | Learned usual departure airport |
+| `DELETE` | `/me/preferences` | Forget learned preferences |
 | `GET` | `/approvals/pending` | Read structured approval payload |
 | `POST` | `/approvals/confirm` | Execute approved WRITE |
 | `POST` | `/approvals/cancel` | Abort pending WRITE |
@@ -244,7 +267,11 @@ Failed external calls map to user-safe messages; circuit-open failures surface a
 | `GET` | `/trips` | List confirmed owned trips |
 | `POST` | `/trips/{booking_id}/cancel` | Cancel one owned trip |
 
-Routers: `app/api/router.py` aggregates health, auth, conversations/trips, chat, approvals, and checkout.
+Routers: `app/api/router.py` aggregates health, auth, preferences, conversations/trips, chat, approvals, and checkout.
+
+### `thinking` payload
+
+Every chat reply carries a `thinking` object for the "How Pilot thought" panel: what was understood (and whether by Claude or the rules), the plan steps and their status, tools called, safety checks, latency, and each Claude call with its model, time, tokens, and estimated cost (`cost_usd`, plus `conversation_cost_usd` so far). Prices come from `MODEL_PRICES` in `app/core/claude.py`.
 
 ## Evaluations
 
@@ -271,11 +298,11 @@ app/
 ├── db/                  PostgreSQL engine, schema, migrations, upserts
 ├── tools/               Flight/booking services and adapters
 ├── mcp/                 MCP client, stdio transport, servers
-├── core/                Logging, tracing, metrics, retry, circuit breaker
+├── core/                Claude client, Europe airports, turn insights, logging, tracing, metrics, retry, circuit breaker
 └── models/              Pydantic domain models
 
 evals/                   Datasets, runners, metrics, reports
-tests/                   Pytest suite (747 tests)
+tests/                   Pytest suite (796 tests)
 docs/                    Architecture, ADRs, guardrails, threat model
 ```
 

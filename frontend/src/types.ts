@@ -60,6 +60,10 @@ export type FlightOptions = {
   passengers: number;
   outbound: FlightOptionDto[];
   return: FlightOptionDto[];
+  /** "sq" when the customer writes Albanian: the card is shown in Albanian. */
+  language?: string | null;
+  /** "cheapest" when the customer asked about price: the cheapest is pointed out, never picked. */
+  focus?: "cheapest" | null;
 };
 
 export type TripSummary = {
@@ -105,6 +109,21 @@ export type Thinking = {
   tools: { tool: string; action: string; status: string; error_code?: string }[];
   safety: { input_checked: boolean; awaiting_approval: boolean; reply_redacted: boolean };
   latency_ms: number;
+  /** One entry per Claude call this turn, in order. */
+  calls?: ClaudeCall[];
+  /** Estimated Claude cost of this reply, and of the whole conversation so far (USD). */
+  cost_usd?: number;
+  conversation_cost_usd?: number;
+};
+
+export type ClaudeCall = {
+  step: string;
+  ms: number;
+  model: string | null;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
 };
 
 export type ChatResponse = {
@@ -113,6 +132,7 @@ export type ChatResponse = {
   message: string;
   pending_approval?: PendingApproval | null;
   flight_options?: FlightOptions | null;
+  trip?: { origin: string; destination: string } | null;
   thinking?: Thinking | null;
 };
 
@@ -130,6 +150,8 @@ export type ChatMessage = {
   flights?: FlightOptions;
   summary?: TripSummary;
   thinking?: Thinking;
+  /** The server said there is no current trip any more (new trip, or nothing listed). */
+  tripClosed?: boolean;
 };
 
 export type AppStep = "landing" | "chat" | "seats" | "checkout" | "booked";

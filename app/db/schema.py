@@ -83,3 +83,13 @@ booking_audit = Table(
     Index("idx_booking_audit_booking_id", "booking_id"),
     Index("idx_booking_audit_conversation_id", "conversation_id"),
 )
+
+# -- what Pilot remembers about a user ------------------------------------------
+
+user_preferences = Table(
+    "user_preferences",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("prefs", JSONB, nullable=False),  # {"origins": {"TIA": 3}, "searches": 4}
+    Column("updated_at", Text, nullable=False),
+)

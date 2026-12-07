@@ -33,7 +33,7 @@ def test_book_without_date_asks_trip_details_after_date() -> None:
     store = InMemoryStateStore()
 
     first_state, first_message = run_chat(
-        user_message="book my flight from tirana to france",
+        user_message="book my flight from tirana to paris",
         trace_id="trace1",
         store=store,
     )
@@ -54,7 +54,7 @@ def test_trip_details_then_preferences_then_search() -> None:
     store = InMemoryStateStore()
 
     run_chat(
-        user_message="book my flight from tirana to france",
+        user_message="book my flight from tirana to paris",
         trace_id="trace1",
         store=store,
         conversation_id="conv-phase-a",

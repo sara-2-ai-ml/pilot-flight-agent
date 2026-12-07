@@ -1,4 +1,5 @@
 import { ArrowLeft } from "lucide-react";
+import { tr } from "../i18n";
 
 const ROWS = [1, 2, 3, 4, 5, 6, 7, 8];
 const LEFT = ["A", "B", "C"];
@@ -32,11 +33,11 @@ export function SeatPicker({
     <div className="seat-overlay">
       <div className="seat-panel glass-panel">
         <div className="seat-header">
-          <button type="button" className="icon-btn" onClick={onBack} aria-label="Back">
+          <button type="button" className="icon-btn" onClick={onBack} aria-label={tr("Back", "Kthehu")}>
             <ArrowLeft size={18} />
           </button>
           <div>
-            <p className="seat-eyebrow">Choose your seat</p>
+            <p className="seat-eyebrow">{tr("Choose your seat", "Zgjidh vendin")}</p>
             <h2>{routeLabel}</h2>
           </div>
         </div>
@@ -67,7 +68,7 @@ export function SeatPicker({
                       className={seatClass(id, selectedSeat)}
                       disabled={occupied || loading}
                       onClick={() => onSelect(id)}
-                      aria-label={`Seat ${id}`}
+                      aria-label={`${tr("Seat", "Vendi")} ${id}`}
                     />
                   );
                 })}
@@ -82,7 +83,7 @@ export function SeatPicker({
                       className={seatClass(id, selectedSeat)}
                       disabled={occupied || loading}
                       onClick={() => onSelect(id)}
-                      aria-label={`Seat ${id}`}
+                      aria-label={`${tr("Seat", "Vendi")} ${id}`}
                     />
                   );
                 })}
@@ -90,28 +91,28 @@ export function SeatPicker({
             ))}
             <div className="seat-legend">
               <span>
-                <i className="dot dot--available" /> Available
+                <i className="dot dot--available" /> {tr("Available", "I lirë")}
               </span>
               <span>
-                <i className="dot dot--selected" /> Selected
+                <i className="dot dot--selected" /> {tr("Selected", "I zgjedhur")}
               </span>
               <span>
-                <i className="dot dot--occupied" /> Occupied
+                <i className="dot dot--occupied" /> {tr("Occupied", "I zënë")}
               </span>
             </div>
           </div>
 
           <aside className="seat-summary">
-            <p className="summary-label">Your selection</p>
+            <p className="summary-label">{tr("Your selection", "Zgjedhja jote")}</p>
             <h3>{selectedSeat ?? "—"}</h3>
             <dl className="summary-meta">
               <div>
-                <dt>Class</dt>
-                <dd>Economy</dd>
+                <dt>{tr("Class", "Klasa")}</dt>
+                <dd>{tr("Economy", "Ekonomike")}</dd>
               </div>
               <div>
-                <dt>Extra legroom</dt>
-                <dd>{selectedSeat && selectedSeat.startsWith("1") ? "Included" : "Standard"}</dd>
+                <dt>{tr("Extra legroom", "Hapësirë shtesë për këmbët")}</dt>
+                <dd>{selectedSeat && selectedSeat.startsWith("1") ? tr("Included", "E përfshirë") : tr("Standard", "Standarde")}</dd>
               </div>
             </dl>
             <button
@@ -120,7 +121,7 @@ export function SeatPicker({
               disabled={!selectedSeat || loading}
               onClick={onContinue}
             >
-              {loading ? "Booking…" : "Continue to booking"}
+              {loading ? tr("Booking…", "Po rezervoj…") : tr("Continue to booking", "Vazhdo me rezervimin")}
             </button>
           </aside>
         </div>

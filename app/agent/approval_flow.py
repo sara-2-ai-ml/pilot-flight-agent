@@ -105,7 +105,13 @@ def confirm_pending_approval(
     message, success = execute_approved_step(state, step)
     if success:
         state.pending_approval = None
+        state.user_context[TRIP_CLOSED_KEY] = "booked"
     return message, success
+
+
+# Set once a trip is booked or its booking cancelled: the next new route starts fresh
+# instead of mixing with the old one (the "rome" → same-airport bug).
+TRIP_CLOSED_KEY = "trip_closed"
 
 
 def _refresh_plan_status_after_denial(state: AgentState) -> None:
@@ -140,7 +146,10 @@ def cancel_pending_approval(state: AgentState) -> tuple[str, bool]:
 
     step = find_plan_step(state, str(state.pending_approval.get("step_id", "")))
     finalize_approval_denial(state, step)
-    return "Booking request cancelled.", True
+    state.user_context[TRIP_CLOSED_KEY] = "cancelled"
+    if state.language == Language.SQ:
+        return "Rezervimi u anulua. Mund të zgjedhësh një fluturim tjetër nga lista, ose më thuaj një udhëtim të ri.", True
+    return "Booking request cancelled. Pick another flight from the list, or tell me about a new trip.", True
 
 
 def run_confirm_approval(

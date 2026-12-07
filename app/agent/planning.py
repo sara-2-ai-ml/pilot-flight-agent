@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from app.agent.state import AgentState
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
+from app.core.claude import create_message
 from app.core.tracing import trace_span
 from app.core.turn_insights import note_fallback, note_plan
 from app.models.planning import Plan, PlanStatus, PlanStep, Worker
@@ -358,11 +359,14 @@ class LlmPlanner:
         )
 
         try:
-            response = self._client.messages.create(
-                model=self._settings.anthropic_model,
-                max_tokens=1024,
+            response = create_message(
+                self._client,
+                self._settings,
+                component="planning",
                 system=PLANNER_SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": user_prompt}],
+                user_prompt=user_prompt,
+                max_tokens=1024,
+                fast=False,
             )
         except anthropic.APITimeoutError as exc:
             raise PlanningError(

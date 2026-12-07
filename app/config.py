@@ -74,7 +74,10 @@ class Settings(BaseSettings):
 
     # LLM (Phase 2+)
     anthropic_api_key: str | None = None
-    anthropic_model: str = "claude-sonnet-4-20250514"
+    anthropic_model: str = "claude-sonnet-5-5"
+    # Faster, cheaper model for understanding messages and wording short replies.
+    # Planning keeps anthropic_model. Empty = use anthropic_model everywhere.
+    anthropic_fast_model: str = "claude-haiku-5-5"
     planner_use_mock: bool = True
     nlu_use_mock: bool = True
 

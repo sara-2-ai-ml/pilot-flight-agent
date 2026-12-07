@@ -79,13 +79,44 @@ def consume_stub_ask_user(state: AgentState, step_id: str) -> bool:
 def user_requests_pricing(state: AgentState) -> bool:
     """Detect when the user asked for fares the public API cannot provide."""
     lowered = state.user_message.lower()
-    return any(keyword in lowered for keyword in _PRICE_INTENT_KEYWORDS)
+    if any(keyword in lowered for keyword in _PRICE_INTENT_KEYWORDS):
+        # Remembered until the search runs, even if Pilot first asks for the date or travelers.
+        state.user_context[PRICE_INTEREST_KEY] = "1"
+        return True
+    return bool(state.user_context.get(PRICE_INTEREST_KEY))
+
+
+RESULTS_FOCUS_KEY = "results_focus"
+PRICE_INTEREST_KEY = "price_interest"
+
+
+def _all_priced(state: AgentState) -> bool:
+    legs = [state.flight_search.results, state.flight_search.return_results]
+    return bool(state.flight_search.results) and all(
+        option.price is not None for leg in legs for option in leg
+    )
 
 
 def evaluate_pricing_availability(state: AgentState, *, step: PlanStep) -> EvaluationResult | None:
-    """Return ASK_USER when a pricing request cannot be satisfied."""
+    """Answer a price request after search.
+
+    With fares: list every flight and point out the cheapest — the customer picks;
+    Pilot never books the cheapest on its own, even for "book the cheapest flight".
+    Without fares (schedule-only APIs): say so and offer the schedule.
+    """
     if step.action != "search_flights" or not user_requests_pricing(state):
         return None
+
+    state.user_context.pop(PRICE_INTEREST_KEY, None)
+    if _all_priced(state):
+        settings = get_settings()
+        source = "mock" if settings.flight_api_use_mock else "live"
+        state.user_context[RESULTS_FOCUS_KEY] = "cheapest"
+        return EvaluationResult(
+            status=EvaluationStatus.ASK_USER,
+            issue="User asked about price; flights listed with the cheapest pointed out.",
+            message=f"{format_flight_results_message(state, source=source)}\n\n{cheapest_note(state)}",
+        )
 
     from app.agent.conversational_prompts import generate_agent_message, place_label
 
@@ -261,3 +292,30 @@ def evaluate_and_record(state: AgentState) -> EvaluationResult:
     result = evaluate_latest_tool_result(state)
     record_reflection(state, result)
     return result
+
+
+def cheapest_note(state: AgentState) -> str:
+    """One line naming the cheapest flight(s) — information only, nothing is selected."""
+    sq = getattr(state.language, "value", None) == "sq"
+
+    def lowest(options: list) -> object | None:
+        priced = [option for option in options if option.price is not None]
+        return min(priced, key=lambda option: option.price) if priced else None
+
+    out = lowest(state.flight_search.results)
+    back = lowest(state.flight_search.return_results)
+    parts: list[str] = []
+    for option, label_en, label_sq in ((out, "outbound", "vajtje"), (back, "return", "kthim")):
+        if option is None:
+            continue
+        time = option.departure_time[11:16] if len(option.departure_time) >= 16 else option.departure_time
+        parts.append(
+            f"{label_sq if back else ''} {option.id} në {time}".strip()
+            if sq
+            else f"{label_en + ' ' if back else ''}{option.id} at {time}"
+        )
+    joined = " · ".join(parts)
+    if sq:
+        return f"Më i liri: {joined} (shënuar te karta). Zgjidh ti fluturimin që të përshtatet."
+    return f"Cheapest: {joined} (marked on the card). The choice is yours — pick the flight that suits you."
+

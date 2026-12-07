@@ -9,6 +9,8 @@ import anthropic
 
 from app.agent.state import AgentState
 from app.config import Settings, get_settings
+from app.core.claude import create_message
+from app.core.europe_airports import COUNTRY_SQ, city_name, main_cities
 from app.core.tracing import trace_span
 from app.core.turn_insights import note_fallback
 from app.models.agent import Language
@@ -28,7 +30,6 @@ _IATA_TO_LABEL: dict[str, str] = {
     "BCN": "Barcelona",
 }
 
-_REGION_LABELS_SQ = {"Germany": "Gjermani", "Spain": "Spanjë", "Greece": "Greqi"}
 
 _TECHNICAL_IATA = re.compile(
     r"\b(" + "|".join(_IATA_TO_LABEL.keys()) + r")\b",
@@ -46,6 +47,13 @@ Rules:
 - Use city and country names people understand.
 - Ask only for information listed under "Still needed".
 - Match the customer's language when a language hint is provided.
+- Pilot only books flights within Europe. Never promise anything outside that.
+- Use the recent conversation: don't ask again for something the customer already answered.
+- Situation "no_travel_info": the message isn't about a flight (a personal question like
+  "where are you?", small talk, something Pilot can't do, or unclear text). Answer honestly in
+  ONE short sentence (you are Pilot, a virtual flight assistant — you have no location or body),
+  then steer back with ONE concrete next step: what is still needed, or an example request.
+  Never pretend to understand something you don't.
 Return ONLY the reply text — no JSON, markdown, or bullet lists unless truly necessary."""
 
 
@@ -62,12 +70,18 @@ class ConversationalPromptGenerator(Protocol):
         """Return a natural customer-facing message."""
 
 
-def place_label(code: str | None) -> str | None:
+def _or_list(items: list[str], *, sq: bool) -> str:
+    """["Athinë", "Selanik", "Korfuz"] → "Athinë, Selanik apo Korfuz"."""
+    word = " apo " if sq else " or "
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + word + items[-1] if items else ""
+
+
+def place_label(code: str | None, *, albanian: bool = False) -> str | None:
     """Map an internal IATA code to a human place name for customer messages."""
     if not code:
         return None
     upper = code.upper()
-    return _IATA_TO_LABEL.get(upper, None)
+    return city_name(upper, albanian=albanian) or _IATA_TO_LABEL.get(upper, None)
 
 
 def is_natural_clarification(text: str | None) -> bool:
@@ -135,9 +149,49 @@ class MockConversationalPromptGenerator:
         destination: str | None = None,
         route_label: str | None = None,
     ) -> str:
-        origin_name = place_label(origin) or "your departure city"
-        destination_name = place_label(destination) or "your destination"
         sq = state.language == Language.SQ
+        origin = origin or state.flight_search.origin
+        destination = destination or state.flight_search.destination
+        origin_name = place_label(origin, albanian=sq) or ("qyteti i nisjes" if sq else "your departure city")
+        destination_name = place_label(destination, albanian=sq) or ("destinacioni" if sq else "your destination")
+
+        if situation == "suggest_home_origin":
+            home_name = place_label(origin, albanian=sq) or origin
+            if sq:
+                where = f" për në {destination_name}" if destination else ""
+                return (
+                    f"Zakonisht niseni nga aeroporti {origin} ({home_name}) — ta përdor sërish{where}? "
+                    "(po / jo, ose shkruani qytetin)"
+                )
+            where = f" to {destination_name}" if destination else ""
+            return f"You usually fly from {home_name} — use it again{where}? (yes / no, or type a city)"
+
+        if situation == "no_travel_info":
+            if origin and not destination:
+                next_step = (
+                    f"Nisja: {origin_name}. Ku dëshiron të shkosh?"
+                    if sq
+                    else f"From {origin_name} — where would you like to go?"
+                )
+            elif destination and not origin:
+                next_step = (
+                    f"Për {destination_name}, nga do të nisesh?"
+                    if sq
+                    else f"For {destination_name} — where will you fly from?"
+                )
+            else:
+                next_step = (
+                    "Më thuaj p.sh.: «nga Tirana në Romë më 20 dhjetor»."
+                    if sq
+                    else "Try something like: “Tirana to Rome on 20 December”."
+                )
+            return (
+                "Jam Pilot, asistent virtual për fluturime brenda Evropës — për këtë nuk mund të ndihmoj, "
+                f"por për udhëtimin tënd po. {next_step}"
+                if sq
+                else "I'm Pilot, a virtual assistant for flights within Europe — I can't help with that, "
+                f"but I can with your trip. {next_step}"
+            )
 
         if situation == "greeting":
             return (
@@ -146,38 +200,34 @@ class MockConversationalPromptGenerator:
                 else "Hello! Where are you flying from, and where would you like to go?"
             )
         if situation == "missing_origin":
-            dest = destination_name if place_label(destination) else "there"
+            dest = destination_name if place_label(destination) else ("atje" if sq else "there")
             return (
-                f"Shkëlqyeshëm — drejt {dest}! Nga po nisni?"
+                f"Shkëlqyeshëm — për në {dest}! Nga do të niseni?"
                 if sq
                 else f"Great — heading to {dest}! Where will you be flying from?"
             )
         if situation == "missing_destination":
-            origin_name = place_label(origin) or "your city"
+            origin_name = place_label(origin, albanian=sq) or ("qyteti yt" if sq else "your city")
             return (
-                f"Nga {origin_name}, ku dëshironi të shkoni?"
+                f"Nisja: {origin_name}. Ku dëshironi të shkoni?"
                 if sq
                 else f"Flying from {origin_name} — where would you like to go?"
             )
-        if situation == "destination_city":
-            region = state.user_context.get("destination_region", "that country")
-            region = _REGION_LABELS_SQ.get(region, region) if sq else region
-            return (
-                f"Cilin qytet në {region} dëshironi si destinacion?"
-                if sq
-                else f"Which city in {region} would you like to fly to?"
-            )
-        if situation == "origin_city":
-            region = state.user_context.get("origin_region", "that country")
-            region = _REGION_LABELS_SQ.get(region, region) if sq else region
-            return (
-                f"Nga cili qytet në {region} do të niseni?"
-                if sq
-                else f"Which city in {region} will you depart from?"
-            )
+        if situation in {"destination_city", "origin_city"}:
+            side = "destination" if situation == "destination_city" else "origin"
+            country = state.user_context.get(f"{side}_region", "")
+            region = (COUNTRY_SQ.get(country, country) if sq else country) or ("atë vend" if sq else "that country")
+            choices = _or_list([place_label(code, albanian=sq) or code for code in main_cities(country)], sq=sq)
+            if side == "destination":
+                if sq:
+                    return f"Cilin qytet në {region}" + (f": {choices}?" if choices else "?")
+                return f"Which city in {region}" + (f" — {choices}?" if choices else "?")
+            if sq:
+                return f"Nga cili qytet në {region} do të niseni" + (f": {choices}?" if choices else "?")
+            return f"Which city in {region} will you fly from" + (f" — {choices}?" if choices else "?")
         if situation == "missing_date":
             return (
-                f"Mirë — {origin_name} drejt {destination_name}. Cila datë ju përshtatet?"
+                f"Mirë — {origin_name} → {destination_name}. Cila datë ju përshtatet?"
                 if sq
                 else f"Got it — {origin_name} to {destination_name}. When would you like to travel?"
             )
@@ -197,7 +247,7 @@ class MockConversationalPromptGenerator:
             )
         if situation == "travel_details":
             return (
-                f"Mirë — {origin_name} drejt {destination_name}. "
+                f"Mirë — {origin_name} → {destination_name}. "
                 "A është vajtje e thjeshtë apo vajtje-ardhje, dhe sa persona udhëtojnë?"
                 if sq
                 else f"Got it — {origin_name} to {destination_name}. "
@@ -260,8 +310,10 @@ class LlmConversationalPromptGenerator:
         origin_name = place_label(origin)
         destination_name = place_label(destination)
         still_needed = _still_needed_for_situation(situation)
+        history = state.recent_conversation()
         user_prompt = (
-            f"Situation: {situation}\n"
+            (f"Recent conversation (oldest first):\n{history}\n\n" if history else "")
+            + f"Situation: {situation}\n"
             f"Customer message: {state.user_message}\n"
             f"Language hint: {state.language.value}\n"
             f"Known origin: {origin_name or origin or 'unknown'}\n"
@@ -271,11 +323,14 @@ class LlmConversationalPromptGenerator:
             "Write the next concierge reply."
         )
         try:
-            response = self._client.messages.create(
-                model=self._settings.anthropic_model,
-                max_tokens=220,
+            response = create_message(
+                self._client,
+                self._settings,
+                component="phrasing",
                 system=CONVERSATIONAL_SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": user_prompt}],
+                user_prompt=user_prompt,
+                max_tokens=400,
+                fast=True,
             )
         except (anthropic.APITimeoutError, TimeoutError, anthropic.APIError):
             note_fallback("phrasing")
@@ -303,8 +358,10 @@ class LlmConversationalPromptGenerator:
             state.token_usage += int(getattr(usage, "output_tokens", 0) or 0)
         state.llm_call_count += 1
 
-        reply = text_blocks[0].strip()
-        if is_natural_clarification(reply):
+        reply = "".join(text_blocks).strip()
+        # A reply cut off mid-sentence ("Nga cili…") is never shown; the template is.
+        cut_off = getattr(response, "stop_reason", None) == "max_tokens"
+        if not cut_off and is_natural_clarification(reply):
             return reply
         return self._fallback.generate(
             state,
@@ -330,6 +387,7 @@ def _still_needed_for_situation(situation: str) -> str:
         "preferences": "time of day, airline, cabin class (all optional)",
         "pricing_unavailable": "confirm whether to show flights by schedule instead of price",
         "idle_ready": "what they would like to do next",
+        "no_travel_info": "nothing new — answer briefly, then ask for the next missing trip detail",
     }
     return mapping.get(situation, "missing travel details")
 
@@ -346,6 +404,10 @@ def get_conversational_generator(
     return LlmConversationalPromptGenerator(resolved)
 
 
+# Replies worth a Claude call; everything else uses the bilingual templates.
+CLAUDE_WORDED_SITUATIONS = frozenset({"no_travel_info", "complaint_recovery", "missing_route"})
+
+
 def generate_agent_message(
     state: AgentState,
     situation: str,
@@ -356,7 +418,27 @@ def generate_agent_message(
     settings: Settings | None = None,
 ) -> str:
     """Generate a natural customer-facing message for the given situation."""
-    generator = get_conversational_generator(settings=settings)
+    # Remember which side of the route this reply asks for, so a bare answer
+    # ("ballsh") on the next turn is read as that side.
+    home = state.user_context.get("home_airport")
+    declined = state.user_context.get("home_airport_declined") == home
+    if situation == "missing_origin" and home and not declined and home != (destination or state.flight_search.destination):
+        # Pilot remembers where this user usually flies from: offer it, don't assume it.
+        situation = "suggest_home_origin"
+        origin = home
+        state.user_context["home_airport_suggested"] = home
+    awaiting = {"missing_origin": "origin", "origin_city": "origin", "suggest_home_origin": "origin"}.get(situation)
+    if awaiting is None and situation == "no_travel_info" and destination and not origin:
+        awaiting = "origin"
+    if awaiting:
+        state.user_context["awaiting_slot"] = awaiting
+    # Simple, predictable questions ("which date?") come from templates: instant and
+    # free. Claude words only replies that need judgement.
+    generator = (
+        get_conversational_generator(settings=settings)
+        if situation in CLAUDE_WORDED_SITUATIONS
+        else MockConversationalPromptGenerator()
+    )
     with trace_span(
         "conversational_prompt",
         kind="llm",

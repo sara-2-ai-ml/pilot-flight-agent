@@ -10,7 +10,7 @@ from app.auth.store import AuthUser
 from app.core.logging import get_logger
 from app.core.tracing import generate_trace_id, get_trace_id
 from app.guardrails.chain import run_inbound_approval_guards, run_outbound_guards
-from app.models.agent import MockCheckoutRequest, MockCheckoutResponse
+from app.models.agent import Language, MockCheckoutRequest, MockCheckoutResponse
 
 router = APIRouter(prefix="/checkout", tags=["checkout"])
 logger = get_logger("api.checkout")
@@ -71,12 +71,20 @@ def complete_mock_checkout(
         },
     )
 
-    final_message = (
-        f"Payment received (mock ····{card_last4}). "
-        f"Booking confirmed — reference {booking_id}."
-    )
-    if state.booking.return_booking_id:
-        final_message += f" Return flight reference {state.booking.return_booking_id}."
+    if state.language == Language.SQ:
+        final_message = (
+            f"Pagesa u krye (demo ····{card_last4}). "
+            f"Rezervimi u konfirmua — kodi {booking_id}."
+        )
+        if state.booking.return_booking_id:
+            final_message += f" Kodi i fluturimit të kthimit: {state.booking.return_booking_id}."
+    else:
+        final_message = (
+            f"Payment received (mock ····{card_last4}). "
+            f"Booking confirmed — reference {booking_id}."
+        )
+        if state.booking.return_booking_id:
+            final_message += f" Return flight reference {state.booking.return_booking_id}."
 
     reply = run_outbound_guards(final_message, settings=settings)
     record_exchange(state.conversation_id, agent_text=reply, trip=confirmed_trip(state))

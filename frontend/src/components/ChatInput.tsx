@@ -1,5 +1,6 @@
 import { Send } from "lucide-react";
 import { FormEvent, forwardRef, useImperativeHandle, useState } from "react";
+import { tr } from "../i18n";
 
 export type ChatInputHandle = {
   fillAndSend: (message: string) => void;
@@ -44,10 +45,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         onChange={(event) => setDraft(event.target.value)}
         placeholder={placeholder}
         disabled={disabled}
-        aria-label="Message to agent"
+        aria-label={tr("Message to agent", "Mesazh për agjentin")}
         autoComplete="off"
       />
-      <button type="submit" className="chat-send" disabled={disabled || !draft.trim()} aria-label="Send">
+      <button type="submit" className="chat-send" disabled={disabled || !draft.trim()} aria-label={tr("Send", "Dërgo")}>
         <Send size={18} />
       </button>
     </form>

@@ -93,7 +93,7 @@ def test_run_chat_asks_for_date_before_booking() -> None:
     store = InMemoryStateStore()
 
     _state, message = run_chat(
-        user_message="book my flight from tirana to france",
+        user_message="book my flight from tirana to paris",
         trace_id="trace1",
         store=store,
     )

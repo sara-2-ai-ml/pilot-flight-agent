@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Eye, EyeOff, Lock, User } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Lock, User, X } from "lucide-react";
 import { login, type Me } from "../api/client";
 import { PilotLogo } from "./PilotLogo";
+import { useI18n } from "../i18n";
 
 type LoginScreenProps = {
   onSignedIn: (me: Me) => void;
+  /** Shown over the landing page: the visitor can close it and keep looking around. */
+  onClose?: () => void;
+  /** Why sign-in is needed right now (e.g. "Sign in to search flights."). */
+  lead?: string;
 };
 
-export function LoginScreen({ onSignedIn }: LoginScreenProps) {
+export function LoginScreen({ onSignedIn, onClose, lead }: LoginScreenProps) {
+  const { tr } = useI18n();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -19,10 +25,19 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
     usernameRef.current?.focus();
   }, []);
 
+  useEffect(() => {
+    if (!onClose) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!username.trim() || !password) {
-      setError("Enter your username and password.");
+      setError(tr("Enter your username and password.", "Shkruaj emrin e përdoruesit dhe fjalëkalimin."));
       return;
     }
     setSubmitting(true);
@@ -30,7 +45,7 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
     try {
       onSignedIn(await login(username.trim(), password));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed. Please try again.");
+      setError(err instanceof Error ? err.message : tr("Sign-in failed. Please try again.", "Hyrja dështoi. Provo sërish."));
       setPassword("");
     } finally {
       setSubmitting(false);
@@ -38,21 +53,36 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
   };
 
   return (
-    <div className="login-screen">
-      <div className="login-card" role="main">
+    <div
+      className={`login-screen ${onClose ? "login-screen--modal" : ""}`}
+      onMouseDown={(event) => {
+        if (onClose && event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="login-card"
+        role={onClose ? "dialog" : "main"}
+        aria-modal={onClose ? true : undefined}
+        aria-labelledby="login-title"
+      >
+        {onClose && (
+          <button type="button" className="login-card__close" onClick={onClose} aria-label={tr("Close sign-in", "Mbyll hyrjen")}>
+            <X size={16} />
+          </button>
+        )}
         <div className="login-card__top">
           <span className="login-card__logo"><PilotLogo size={46} idSuffix="login" /></span>
-          <span className="login-card__label">Pilot · Boarding</span>
+          <span className="login-card__label">{tr("Pilot · Boarding", "Pilot · Imbarkim")}</span>
         </div>
 
-        <h1 className="login-card__title">
-          Welcome <em>aboard.</em>
+        <h1 className="login-card__title" id="login-title">
+          {tr("Welcome", "Mirë se")} <em>{tr("aboard.", "erdhe në bord.")}</em>
         </h1>
-        <p className="login-card__lead">Sign in to plan trips with Pilot and pick up where you left off.</p>
+        <p className="login-card__lead">{lead ?? tr("Sign in to plan trips with Pilot and pick up where you left off.", "Hyr për të planifikuar udhëtime me Pilot dhe vazhdo aty ku e le.")}</p>
 
         <form className="login-form" onSubmit={handleSubmit} noValidate>
           <label className="login-field">
-            <span><User size={13} aria-hidden="true" /> Username</span>
+            <span><User size={13} aria-hidden="true" /> {tr("Username", "Përdoruesi")}</span>
             <input
               ref={usernameRef}
               name="username"
@@ -64,7 +94,7 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
           </label>
 
           <label className="login-field">
-            <span><Lock size={13} aria-hidden="true" /> Password</span>
+            <span><Lock size={13} aria-hidden="true" /> {tr("Password", "Fjalëkalimi")}</span>
             <span className="login-field__password">
               <input
                 name="password"
@@ -78,7 +108,7 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
                 type="button"
                 className="login-field__toggle"
                 onClick={() => setShowPassword((value) => !value)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={showPassword ? tr("Hide password", "Fshih fjalëkalimin") : tr("Show password", "Shfaq fjalëkalimin")}
               >
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
@@ -92,13 +122,13 @@ export function LoginScreen({ onSignedIn }: LoginScreenProps) {
           )}
 
           <button type="submit" className="login-submit" disabled={submitting}>
-            {submitting ? "Checking in…" : "Sign in"}
+            {submitting ? tr("Checking in…", "Po kontrolloj…") : tr("Sign in", "Hyr")}
             {!submitting && <ArrowRight size={17} aria-hidden="true" />}
           </button>
         </form>
 
         <div className="login-card__perforation" aria-hidden="true" />
-        <p className="login-card__note">Private demo — ask Sara for access.</p>
+        <p className="login-card__note">{tr("Private demo — ask Sara for access.", "Demo private — kërko qasje te Sara.")}</p>
       </div>
     </div>
   );

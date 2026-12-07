@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildSearchMessage,
   cancelApproval,
@@ -9,7 +9,8 @@ import {
   logout,
   onUnauthorized,
   parseSearchMessage,
-  postChat,
+  postChatStream,
+  type AgentStage,
   type Me,
 } from "./api/client";
 import { BookingCoupon } from "./components/BookingCoupon";
@@ -22,9 +23,17 @@ import { BookedConfirmation, MockCheckout, type MockCardForm } from "./component
 import { SeatPicker } from "./components/SeatPicker";
 import type { AppStep, BookingForm, ChatMessage, PendingApproval, ThinkingMode, TripSummary } from "./types";
 import { AIRPORTS, airportCode } from "./lib/airports";
+import { getLang, tr, useI18n } from "./i18n";
 import "./App.css";
 
 type AuthStatus = "checking" | "signed_out" | "signed_in";
+
+type SendOptions = {
+  /** Written by the website, not typed: answer in the chosen site language. */
+  generated?: boolean;
+  /** What the chat bubble shows, when it differs from the command sent. */
+  display?: string;
+};
 
 // The open conversation survives a refresh; whether the chat was open is per tab.
 const CONVERSATION_KEY = "pilot.conversationId";
@@ -56,6 +65,8 @@ function nextId(): string {
 }
 
 export default function App() {
+  // Re-render everything when the visitor switches SQ | EN.
+  useI18n();
   const [form, setForm] = useState<BookingForm>(EMPTY_FORM);
   const [step, setStep] = useState<AppStep>("landing");
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -73,6 +84,15 @@ export default function App() {
   const [travelerNames, setTravelerNames] = useState<string[]>([]);
   // Whether the last reply came from Claude or from the built-in rules (limited mode).
   const [agentMode, setAgentMode] = useState<ThinkingMode | null>(null);
+  // Live progress while a reply is on its way ("Searching flights…").
+  const [agentStage, setAgentStage] = useState<AgentStage | null>(null);
+  // The landing page is public; signing in is asked for only when the visitor
+  // wants Pilot to do something (search, chat, history). The action they tried
+  // runs right after they sign in.
+  const [loginOpen, setLoginOpen] = useState(false);
+  const pendingActionRef = useRef<(() => void) | null>(null);
+  const authStatusRef = useRef<AuthStatus>("checking");
+  authStatusRef.current = authStatus;
 
   const resetTrip = useCallback(() => {
     setForm(EMPTY_FORM);
@@ -130,6 +150,14 @@ export default function App() {
     async (user: Me) => {
       setMe(user);
       setAuthStatus("signed_in");
+      setLoginOpen(false);
+      const pending = pendingActionRef.current;
+      pendingActionRef.current = null;
+      if (pending) {
+        // They signed in to do something specific: do it, don't restore an older trip over it.
+        pending();
+        return;
+      }
       const storedId = storage("local")?.getItem(CONVERSATION_KEY);
       if (storedId) {
         try {
@@ -164,6 +192,10 @@ export default function App() {
       onUnauthorized(() => {
         setHistoryOpen(false);
         setMe(null);
+        setLoading(false);
+        // Only a session that ended mid-use brings the card up; a first-time visitor
+        // (whose /auth/me check is also a 401) just sees the public landing page.
+        if (authStatusRef.current === "signed_in") setLoginOpen(true);
         setAuthStatus("signed_out");
       }),
     [],
@@ -203,7 +235,7 @@ export default function App() {
     try {
       await loadConversation(id, true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open that conversation.");
+      setError(err instanceof Error ? err.message : tr("Could not open that conversation.", "Biseda nuk u hap dot."));
     }
   };
 
@@ -233,7 +265,7 @@ export default function App() {
   };
 
   const pushMessage = useCallback(
-    (role: ChatMessage["role"], text: string, extras?: Pick<ChatMessage, "flights" | "summary" | "thinking">) => {
+    (role: ChatMessage["role"], text: string, extras?: Pick<ChatMessage, "flights" | "summary" | "thinking" | "tripClosed">) => {
       setMessages((prev) => [...prev, { id: nextId(), role, text, ...extras }]);
     },
     [],
@@ -248,35 +280,41 @@ export default function App() {
   }, [pendingApproval]);
 
   const sendUserMessage = useCallback(
-    async (userText: string, summary?: TripSummary) => {
+    async (userText: string, summary?: TripSummary, options?: SendOptions) => {
       const trimmed = userText.trim();
       if (!trimmed || loading) return;
+      // Messages the website wrote (search form, quick replies, flight buttons) get the
+      // answer in the language picked with the SQ | EN switch; typed text keeps its own.
+      const generated = !!summary || !!options?.generated;
+      const replyLanguage = generated ? getLang() : undefined;
 
       setLoading(true);
       setError(null);
-      pushMessage("user", trimmed, summary ? { summary } : undefined);
+      pushMessage("user", options?.display ?? trimmed, summary ? { summary } : undefined);
       setStep("chat");
       setChatOpen(true);
 
       if (pendingApproval && isBookNowIntent(trimmed)) {
         const known = pendingApproval.passengers ?? [];
         if (known.length < (pendingApproval.travelers ?? 1)) {
-          pushMessage("agent", "Almost there — add each traveler's name on the card first.");
+          pushMessage("agent", tr("Almost there — add each traveler's name on the card first.", "Pothuajse gati — shto emrin e çdo udhëtari te karta më parë."));
           setLoading(false);
           return;
         }
-        pushMessage("agent", "Perfect — enter your card details on the payment screen.");
+        pushMessage("agent", tr("Perfect — enter your card details on the payment screen.", "Shkëlqyeshëm — vendos të dhënat e kartës te ekrani i pagesës."));
         setLoading(false);
         openCheckout(known);
         return;
       }
 
       try {
-        const response = await postChat(trimmed, conversationId);
+        setAgentStage("received");
+        const response = await postChatStream(trimmed, conversationId, setAgentStage, replyLanguage);
         setConversationId(response.conversation_id);
         pushMessage("agent", response.message, {
           ...(response.flight_options ? { flights: response.flight_options } : {}),
           ...(response.thinking ? { thinking: response.thinking } : {}),
+          ...(response.trip === null ? { tripClosed: true } : {}),
         });
         if (response.thinking) setAgentMode(response.thinking.mode);
         if (response.pending_approval) {
@@ -294,7 +332,7 @@ export default function App() {
           setPendingApproval(null);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Request failed");
+        setError(err instanceof Error ? err.message : tr("Request failed", "Kërkesa dështoi"));
       } finally {
         setLoading(false);
       }
@@ -359,7 +397,7 @@ export default function App() {
       setStep("booked");
       pushMessage("agent", response.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Payment failed");
+      setError(err instanceof Error ? err.message : tr("Payment failed", "Pagesa dështoi"));
     } finally {
       setLoading(false);
     }
@@ -374,16 +412,32 @@ export default function App() {
       pushMessage("agent", response.message);
       setPendingApproval(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Cancel failed");
+      setError(err instanceof Error ? err.message : tr("Cancel failed", "Anulimi dështoi"));
     } finally {
       setLoading(false);
     }
   };
 
-  const openChat = () => {
-    setStep("chat");
-    setChatOpen(true);
+  /** Run `action` now if signed in; otherwise ask for sign-in first and run it afterwards. */
+  const requireSignIn = (action: () => void) => {
+    if (authStatus === "signed_in") {
+      action();
+      return;
+    }
+    pendingActionRef.current = action;
+    setLoginOpen(true);
   };
+
+  const closeLogin = () => {
+    pendingActionRef.current = null;
+    setLoginOpen(false);
+  };
+
+  const openChat = () =>
+    requireSignIn(() => {
+      setStep("chat");
+      setChatOpen(true);
+    });
 
   const handleBookedDone = () => {
     setStep("chat");
@@ -392,16 +446,7 @@ export default function App() {
     setBookedMessage(null);
   };
 
-  if (authStatus !== "signed_in") {
-    return (
-      <div className="app-shell">
-        <div className="hero-bg" aria-hidden="true" />
-        <div className="hero-scrim" />
-        {authStatus === "signed_out" && <LoginScreen onSignedIn={(user) => void handleSignedIn(user)} />}
-      </div>
-    );
-  }
-
+  const signedIn = authStatus === "signed_in";
   const authEnabled = me?.auth_enabled !== false;
 
   return (
@@ -412,9 +457,10 @@ export default function App() {
       {!showChat && (
         <>
           <Header
-            username={authEnabled ? me?.username : null}
-            onOpenHistory={() => setHistoryOpen(true)}
-            onSignOut={authEnabled ? () => void handleSignOut() : undefined}
+            username={signedIn && authEnabled ? me?.username : null}
+            onOpenHistory={signedIn ? () => setHistoryOpen(true) : undefined}
+            onSignOut={signedIn && authEnabled ? () => void handleSignOut() : undefined}
+            onSignIn={authStatus === "signed_out" ? () => setLoginOpen(true) : undefined}
           />
           <Hero onOpenChat={openChat} />
 
@@ -422,7 +468,7 @@ export default function App() {
             form={form}
             loading={loading && step !== "seats" && step !== "checkout"}
             onChange={(field, value) => setForm((prev) => ({ ...prev, [field]: value }))}
-            onSubmit={handleSearch}
+            onSubmit={() => requireSignIn(() => void handleSearch())}
           />
         </>
       )}
@@ -437,7 +483,7 @@ export default function App() {
             setChatOpen(false);
             setStep("landing");
           }}
-          onSend={sendUserMessage}
+          onSend={(text, options) => void sendUserMessage(text, undefined, options)}
           onChooseSeat={() => setStep("seats")}
           onConfirm={openCheckout}
           onCancelApproval={handleCancelApproval}
@@ -445,11 +491,20 @@ export default function App() {
           showSeatAction={!!pendingApproval}
           onOpenHistory={() => setHistoryOpen(true)}
           limited={agentMode === "limited"}
+          stage={agentStage}
+        />
+      )}
+
+      {loginOpen && authStatus === "signed_out" && (
+        <LoginScreen
+          lead={tr("Sign in to search flights with Pilot. Looking around is free.", "Hyr për të kërkuar fluturime me Pilot. Shfletimi është falas.")}
+          onSignedIn={(user) => void handleSignedIn(user)}
+          onClose={closeLogin}
         />
       )}
 
       <HistoryDrawer
-        open={historyOpen}
+        open={historyOpen && signedIn}
         activeConversationId={conversationId}
         onClose={() => setHistoryOpen(false)}
         onOpenConversation={(id) => void handleOpenConversation(id)}

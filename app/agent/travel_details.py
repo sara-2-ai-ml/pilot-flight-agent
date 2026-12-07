@@ -247,14 +247,14 @@ def _trip_details_complete(state: AgentState) -> bool:
     return True
 
 
-def trip_details_prompt(state: AgentState) -> str:
+def trip_details_prompt(state: AgentState, *, origin: str | None = None, destination: str | None = None) -> str:
     from app.agent.conversational_prompts import generate_agent_message
 
     return generate_agent_message(
         state,
         "travel_details",
-        origin=state.flight_search.origin,
-        destination=state.flight_search.destination,
+        origin=origin or state.flight_search.origin,
+        destination=destination or state.flight_search.destination,
     )
 
 
@@ -316,7 +316,7 @@ def handle_travel_details_clarification(
         return None
 
     state.user_context["awaiting"] = _AWAITING_TRIP_DETAILS
-    return trip_details_prompt(state)
+    return trip_details_prompt(state, origin=origin, destination=destination)
 
 
 def handle_preferences_clarification(

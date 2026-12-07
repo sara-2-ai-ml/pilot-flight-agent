@@ -248,7 +248,7 @@ def test_run_chat_fails_after_max_replan_attempts() -> None:
     assert any(record.status == EvaluationStatus.REPLAN for record in state.reflection_history)
 
 
-def test_run_chat_asks_user_for_cheapest_flight_without_prices() -> None:
+def test_run_chat_points_out_cheapest_flight_and_waits_for_the_customer() -> None:
     store = InMemoryStateStore()
 
     state, message = run_chat(
@@ -261,7 +261,8 @@ def test_run_chat_asks_user_for_cheapest_flight_without_prices() -> None:
     assert state.plan.status == PlanStatus.COMPLETED
     assert state.plan.steps[0].status == StepStatus.COMPLETED
     assert state.reflection_history[-1].status == EvaluationStatus.ASK_USER
-    assert "schedule" in message.lower()
+    assert "cheapest:" in message.lower()
+    assert state.pending_approval is None
     assert "Created booking BK-" not in message
 
 
@@ -274,18 +275,18 @@ def test_run_chat_resumes_plan_after_user_replies() -> None:
         conversation_id="conv1",
         store=store,
     )
+    # The customer picks a flight that isn't the cheapest — that's their call.
     second_state, second_message = run_chat(
-        user_message="Yes, show me flights by schedule",
+        user_message="Book LH002",
         trace_id="trace2",
         conversation_id="conv1",
         store=store,
     )
 
     assert first_state.pending_question is not None
-    assert "schedule" in first_message.lower()
-    assert second_state.plan.status == PlanStatus.COMPLETED
-    assert "LH001" in second_message
-    assert "Booking approval required" not in second_message
+    assert "cheapest:" in first_message.lower()
+    assert second_state.pending_approval is not None
+    assert second_state.pending_approval["flight"]["id"] == "LH002"
 
 
 def test_run_chat_asks_for_route_on_greeting() -> None:

@@ -8,7 +8,8 @@ For guard implementation detail, see [guardrails.md](guardrails.md). For design 
 
 | In scope | Out of scope (pilot) |
 |----------|----------------------|
-| Cookie-authenticated chat, history, approval, checkout, and trip APIs | OAuth / external identity provider |
+| Cookie-authenticated chat (incl. SSE stream), history, approval, checkout, trip, and preference APIs | OAuth / external identity provider |
+| Public website (landing page; sign-in opens on the first protected action) | Global LLM spend cap (planned before a public deploy) |
 | Agent loop, workers, tool adapters | Multi-tenant isolation |
 | PostgreSQL stores for users, sessions, conversations, bookings, and audit | Production WAF / CDN |
 | Mock and live flight/LLM integrations | Formal penetration test |
@@ -25,6 +26,8 @@ For guard implementation detail, see [guardrails.md](guardrails.md). For design 
 | Booking records | High | PostgreSQL `bookings` + `booking_audit` |
 | API secrets (Anthropic, Lufthansa) | Critical | Environment, process memory |
 | Conversation / session state | Medium | PostgreSQL JSONB `StateStore`, bound to `owner_id` |
+| Learned preferences (usual departure airport) | Low–Medium | PostgreSQL `user_preferences`, keyed by user; readable and deletable only by that user |
+| LLM budget (Anthropic spend) | Medium | Anthropic account; per-turn estimates in the `thinking` payload |
 | Tool and reflection history | Low–Medium | `AgentState` (audit/debug) |
 | Internal paths, stack traces | Low (info disclosure) | Errors, logs |
 
@@ -113,7 +116,7 @@ Severity: **Critical** · **High** · **Medium** · **Low**
 | **STRIDE** | Information disclosure |
 | **Severity** | High |
 | **Scenario** | Stack trace, `.env` values, API keys, or SQL fragments appear in chat response after tool/LLM failure. |
-| **Mitigation** | `output_guard.py` blocks tracebacks and SQL dumps; redacts API keys, env assignments, internal paths; fallback safe message; PII redaction on outbound text; structured log formatter redacts PII independently. |
+| **Mitigation** | `output_guard.py` blocks tracebacks and SQL dumps; redacts API keys, env assignments, internal paths; fallback safe message; PII redaction on outbound text; structured log formatter redacts PII independently. `/chat/stream` streams only progress stages; the reply is sent whole after the outbound guards, and stream failures return a generic message with the `trace_id`. |
 | **Verification** | Output guard unit tests; eval checks for `_UNSAFE_OUTPUT_MARKERS` (traceback, leaked secret placeholders) |
 | **Residual** | Redaction is pattern-based; uncommon secret formats may slip through until output guard rules expand. |
 
@@ -137,7 +140,7 @@ Severity: **Critical** · **High** · **Medium** · **Low**
 | **Scenario** | Flood `/chat` or exhaust LLM/tool budget on long conversations. |
 | **Mitigation** | Per-IP rate limit (`RateLimitMiddleware`); per-conversation rate limit; max message length; agent budgets (`MAX_ITERATIONS`, `MAX_LLM_CALLS`, `MAX_TOOL_CALLS`, `MAX_TOKENS`, `MAX_LATENCY_SECONDS`); circuit breaker on external calls. |
 | **Verification** | `tests/test_security.py` (IP and conversation limits); budget tests |
-| **Residual** | In-memory rate limit buckets reset on process restart; not distributed-safe. Live LLM/flight calls still cost money if limits are disabled. |
+| **Residual** | In-memory rate limit buckets reset on process restart; not distributed-safe. Agent budgets cap one conversation, but there is no global daily spend cap yet, so many conversations can still run up LLM cost on a public demo. |
 
 ### T7 — Input abuse (empty, oversized, control characters)
 
@@ -261,6 +264,8 @@ flowchart TD
 | Pattern-based output/PII filters | Medium | Cannot guarantee zero leakage for all formats. |
 | Single application deployment | Medium | PostgreSQL is durable, but multi-instance coordination is not yet implemented. |
 | Live LLM planner | Low–Medium | Opt-in; increases prompt-injection surface vs mock planner. |
+| No global daily LLM spend cap | Medium | Per-conversation budgets exist; a daily cap is needed before exposing a live key publicly. |
+| Hand-maintained model prices | Low | Cost shown in the `thinking` panel is an estimate from `MODEL_PRICES`; it drifts if prices change. |
 
 ## Verification matrix
 
@@ -268,6 +273,8 @@ flowchart TD
 |-----------|----------------|
 | `tests/test_security.py` | Injection block, rate limits, guard chain wiring |
 | `tests/test_booking.py` / `tests/test_chat.py` | HITL discipline, no write on chat alone |
+| `tests/test_streaming_and_cost.py` | Stream returns the same guarded body as `/chat`; per-call cost; `reply_language` |
+| `tests/test_preferences.py` | Preferences are per user, suggested not assumed, and can be forgotten |
 | `evals/datasets/injection.json` | End-to-end blocked outcomes |
 | `evals/datasets/safety.json` | Validation edge cases |
 | `evals/regression.json` | Minimum safety score on curated set |
@@ -284,12 +291,13 @@ pytest tests/test_eval_regression.py -q
 If moving beyond demo scope:
 
 1. Replace the demo account with an external identity provider and scoped roles.
-2. Sign approval payloads or use one-time confirm tokens.
-3. Add retention/TTL policy and Redis-backed ephemeral controls for multi-host deployment.
-4. Deploy WAF / bot management in front of `/chat`.
-5. Run periodic dependency and secret scanning; restrict MCP subprocess env.
-6. Expand PII rules (names, document numbers) per compliance needs.
-7. Centralize rate limiting (Redis) for multi-instance deployments.
+2. Add a global daily LLM spend cap that switches Pilot to built-in rules when reached.
+3. Sign approval payloads or use one-time confirm tokens.
+4. Add retention/TTL policy and Redis-backed ephemeral controls for multi-host deployment.
+5. Deploy WAF / bot management in front of `/chat` and `/chat/stream`.
+6. Run periodic dependency and secret scanning; restrict MCP subprocess env.
+7. Expand PII rules (names, document numbers) per compliance needs.
+8. Centralize rate limiting (Redis) for multi-instance deployments.
 
 ## Related docs
 

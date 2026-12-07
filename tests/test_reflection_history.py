@@ -141,7 +141,7 @@ def test_reflection_history_grows_across_conversation_turns() -> None:
         store=store,
     )
     second_state, _ = run_chat(
-        user_message="Yes, show me flights by schedule",
+        user_message="Book LH002",
         trace_id="trace2",
         conversation_id=conversation_id,
         store=store,

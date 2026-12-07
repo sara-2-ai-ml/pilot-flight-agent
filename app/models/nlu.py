@@ -70,6 +70,12 @@ class TravelSlots(BaseModel):
     question_topic: QuestionTopic | None = None
     date_shift_days: int | None = Field(default=None, ge=-30, le=30)
     passenger_names: list[str] = Field(default_factory=list)
+    # Coverage (Pilot flies inside Europe only, for now).
+    origin_place: str | None = None  # the place as the user named it ("Lushnjë")
+    destination_place: str | None = None
+    origin_has_no_airport: bool = False  # True when origin is the nearest airport to that place
+    destination_has_no_airport: bool = False
+    outside_europe_place: str | None = None  # a non-European place the user asked for ("Toronto")
 
     @property
     def has_route(self) -> bool:

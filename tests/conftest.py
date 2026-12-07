@@ -78,7 +78,7 @@ def clean_database() -> None:
     database = get_settings().database
     configure_state_store(database)
     with get_engine(database).begin() as connection:
-        connection.execute(text("TRUNCATE conversation_states, users, auth_sessions, bookings, booking_audit"))
+        connection.execute(text("TRUNCATE conversation_states, users, auth_sessions, bookings, booking_audit, user_preferences"))
     yield
 
 

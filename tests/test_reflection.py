@@ -113,6 +113,24 @@ def test_evaluate_step_result_returns_ask_user_for_cheapest_flight() -> None:
 
     assert result.status == EvaluationStatus.ASK_USER
     assert result.message is not None
+    assert "cheapest:" in result.message.lower()
+    assert state.flight_search.selected_option_id is None  # pointed out, never picked
+
+
+def test_evaluate_step_result_offers_schedule_when_fares_are_missing() -> None:
+    state = AgentState.new(conversation_id="conv1", trace_id="trace1")
+    state.user_message = "Find the cheapest flight TIA to FRA on 2027-09-15"
+    state.plan = build_default_flight_plan("Find the cheapest flight TIA to FRA on 2027-09-15")
+    step = select_current_step(state)
+    assert step is not None
+    execute_step_stub(state, step)
+    for option in state.flight_search.results:
+        option.price = None  # a schedule-only flight API
+
+    result = evaluate_step_result(state, step=step, success=True, output="Stub executed flight.search_flights")
+
+    assert result.status == EvaluationStatus.ASK_USER
+    assert result.message is not None
     assert "schedule" in result.message.lower()
 
 
@@ -336,4 +354,4 @@ def test_run_chat_reflection_ask_user_pauses_execution() -> None:
     assert state.pending_question is not None
     assert state.plan.status == PlanStatus.COMPLETED
     assert state.reflection_history[-1].status == EvaluationStatus.ASK_USER
-    assert "schedule" in message.lower()
+    assert "cheapest:" in message.lower()

@@ -76,7 +76,7 @@ def test_cancel_pending_approval_clears_state_without_db_write(tmp_path) -> None
     message, success = cancel_pending_approval(state)
 
     assert success is True
-    assert message == "Booking request cancelled."
+    assert message.startswith("Booking request cancelled.")
     assert state.pending_approval is None
     assert state.booking.booking_id is None
     assert state.plan.steps[2].status == StepStatus.SKIPPED
@@ -125,7 +125,7 @@ def test_cancel_endpoint_aborts_booking(tmp_path) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["success"] is True
-    assert body["message"] == "Booking request cancelled."
+    assert body["message"].startswith("Booking request cancelled.")
 
     state = store.get(conversation_id)
     assert state is not None
@@ -175,7 +175,7 @@ def test_run_cancel_approval_persists_state(tmp_path) -> None:
     )
 
     assert success is True
-    assert message == "Booking request cancelled."
+    assert message.startswith("Booking request cancelled.")
     persisted = store.get(conversation_id)
     assert persisted is not None
     assert persisted.pending_approval is None

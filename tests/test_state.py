@@ -293,3 +293,14 @@ def test_in_memory_store_remains_available_for_injected_tests() -> None:
     store.save(state)
 
     assert store.get("memory") == state
+
+
+def test_detect_language_ignores_albanian_letters_inside_english_words() -> None:
+    from app.agent.state import detect_language
+    from app.models.agent import Language
+
+    # "nje" inside a town name and "per" inside "perfect" are not Albanian words.
+    assert detect_language("Flights from Lushnje to Rome on 2027-03-15") == Language.EN
+    assert detect_language("perfect, book it") == Language.EN
+    assert detect_language("fluturime nga Lushnja per Rome") == Language.SQ
+    assert detect_language("Rezervoje") == Language.SQ

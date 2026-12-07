@@ -27,9 +27,9 @@ flowchart TD
 | Per-IP rate limit | Middleware | `app/core/middleware.py` | `RATE_LIMIT_*` |
 | Session authentication | Protected API endpoints | `app/api/auth.py`, `app/auth/store.py` | `AUTH_*` |
 | Conversation ownership | Chat, history, approvals, checkout | `app/api/ownership.py` | authenticated `user_id` |
-| Input validation | `POST /chat` | `app/guardrails/input_guard.py` | `MIN/MAX_USER_MESSAGE_LENGTH` |
-| Prompt injection | `POST /chat` | `app/guardrails/input_guard.py` | `PROMPT_INJECTION_*` |
-| Per-conversation rate limit | `/chat`, `/approvals/*` | `app/guardrails/rate_limit.py` | `RATE_LIMIT_CONVERSATION_REQUESTS` |
+| Input validation | `POST /chat`, `POST /chat/stream` | `app/guardrails/input_guard.py` | `MIN/MAX_USER_MESSAGE_LENGTH` |
+| Prompt injection | `POST /chat`, `POST /chat/stream` | `app/guardrails/input_guard.py` | `PROMPT_INJECTION_*` |
+| Per-conversation rate limit | `/chat`, `/chat/stream`, `/approvals/*` | `app/guardrails/rate_limit.py` | `RATE_LIMIT_CONVERSATION_REQUESTS` |
 
 Orchestration lives in `app/guardrails/chain.py`:
 
@@ -61,6 +61,8 @@ Applied via `run_outbound_guards()` in `app/guardrails/chain.py` (delegates to
 |------|--------|--------|
 | Output guard | `app/guardrails/output_guard.py` | `OUTPUT_GUARD_ENABLED` |
 | PII redaction | `app/guardrails/pii.py` | `PII_REDACTION_ENABLED` |
+
+`POST /chat/stream` sends only progress stages while the turn runs; the reply itself arrives in one `done` event **after** the outbound chain, never as raw model tokens. Streaming tokens would let unchecked text reach the browser.
 
 ## Human-in-the-loop
 

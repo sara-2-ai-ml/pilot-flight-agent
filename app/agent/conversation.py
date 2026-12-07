@@ -249,10 +249,21 @@ def handle_turn_during_pending_approval(
         reset_for_new_search(state)
         return travel_date_prompt(state)
 
-    if is_complaint_intent(message) or slots.intent == "other":
+    if is_complaint_intent(message):
         reset_for_new_search(state)
         clear_travel_route(state)
         return empathetic_recovery_message(state)
+
+    if is_off_topic_turn(state, slots):
+        # "ku je ti", small talk, nonsense: answer honestly, keep the trip so far.
+        from app.agent.conversational_prompts import generate_agent_message
+
+        return generate_agent_message(
+            state,
+            "no_travel_info",
+            origin=state.flight_search.origin,
+            destination=state.flight_search.destination,
+        )
 
     return pending_approval_guidance(state)
 
@@ -263,10 +274,21 @@ def handle_idle_conversation(state: AgentState, slots: TravelSlots) -> str | Non
     if not message:
         return None
 
-    if is_complaint_intent(message) or slots.intent == "other":
+    if is_complaint_intent(message):
         reset_for_new_search(state)
         clear_travel_route(state)
         return empathetic_recovery_message(state)
+
+    if is_off_topic_turn(state, slots):
+        # "ku je ti", small talk, nonsense: answer honestly, keep the trip so far.
+        from app.agent.conversational_prompts import generate_agent_message
+
+        return generate_agent_message(
+            state,
+            "no_travel_info",
+            origin=state.flight_search.origin,
+            destination=state.flight_search.destination,
+        )
 
     if is_greeting_only(message):
         from app.agent.conversational_prompts import generate_agent_message
@@ -300,6 +322,51 @@ def handle_idle_conversation(state: AgentState, slots: TravelSlots) -> str | Non
         return generate_agent_message(state, "idle_ready")
 
     return None
+
+
+_TRAVEL_SLOT_FIELDS = (
+    "origin", "destination", "travel_date", "return_date", "trip_type", "passengers",
+    "time_of_day", "airline_preference", "cabin_class", "flight_ref", "question_topic",
+    "date_shift_days", "dialogue_act", "outside_europe_place",
+)
+
+
+def is_off_topic_turn(state: AgentState, slots: TravelSlots) -> bool:
+    """True when the message carries nothing about a trip and isn't a greeting.
+
+    A yes/no while a booking awaits approval is never off-topic: that has its own flow.
+    """
+    if state.pending_approval is not None or is_greeting_only(state.user_message):
+        return False
+    if slots.passenger_names or any(getattr(slots, name) not in (None, "", []) for name in _TRAVEL_SLOT_FIELDS):
+        return False
+    if slots.intent in {"other", "greeting"}:
+        return True
+    # Without Claude the intent defaults to a search; a plain question with nothing about
+    # a trip ("ku je ti", "who made you?") is still off-topic — unless it mentions flights
+    # ("how long is it?", "sa kushton?" are about the list on screen).
+    if state.booking.booking_id or state.trips:
+        return False  # "any updates?" after booking is about their trip
+    return _looks_like_question(state.user_message) and not _FLIGHT_WORDS.search(state.user_message)
+
+
+_FLIGHT_WORDS = re.compile(
+    r"\b(flight|flights|fluturim\w*|price|cost|kushton|cmim\w*|çmim\w*|zgjat|long|direct|direkt\w*|"
+    r"arriv\w*|mberri\w*|mbërri\w*|depart\w*|nisj\w*|niset|cheap\w*|lir\w*|which|cili|cila|book|rezerv\w*|"
+    r"seat|vend|bagazh\w*|luggage|baggage|ticket|bilet\w*|booking|status|update\w*|trip|udh[eë]tim\w*|LH\d+)\b",
+    re.IGNORECASE,
+)
+
+
+_QUESTION_START = re.compile(
+    r"^\s*(ku|si|kush|cfare|çfarë|cfar|pse|kur|sa|a je|where|who|what|how|why|are you|do you|can you)\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_question(message: str) -> bool:
+    text = message.strip()
+    return bool(text) and (text.endswith("?") or _QUESTION_START.search(text) is not None)
 
 
 def is_greeting_only(message: str) -> bool:

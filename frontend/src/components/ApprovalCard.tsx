@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Armchair, CreditCard, Plane, UserRound, X } from "lucide-react";
 import type { ApprovalFlight, PendingApproval } from "../types";
 import { formatDate, formatMoney, formatTime, isFullName, pluralTravelers } from "../lib/format";
+import { tr } from "../i18n";
 
 type ApprovalCardProps = {
   approval: PendingApproval;
@@ -23,7 +24,7 @@ function Leg({ label, flight, currency }: { label: string; flight: ApprovalFligh
       <span className="approval-leg__time">
         {formatTime(flight.departure_time)} → {formatTime(flight.arrival_time)}
         {flight.arrival_time.slice(0, 10) > flight.departure_time.slice(0, 10) && (
-          <sup title="Arrives the next day">+1</sup>
+          <sup title={tr("Arrives the next day", "Mbërrin të nesërmen")}>+1</sup>
         )}
       </span>
       <span className="approval-leg__id">{flight.id}</span>
@@ -55,35 +56,35 @@ export function ApprovalCard({ approval, selectedSeat, onConfirm, onChooseSeat, 
   return (
     <div className="approval-card approval-card--large">
       <div className="approval-card__head">
-        <p className="approval-title">Ready to book</p>
+        <p className="approval-title">{tr("Ready to book", "Gati për rezervim")}</p>
         <p className="approval-route">
           {approval.route.origin_city ?? approval.route.origin} ({approval.route.origin}) →{" "}
           {approval.route.destination_city ?? approval.route.destination} ({approval.route.destination})
-          {approval.return_flight ? " · return" : ""}
+          {approval.return_flight ? tr(" · return", " · me kthim") : ""}
         </p>
       </div>
 
       <div className="approval-legs">
-        <Leg label="Out" flight={approval.flight} currency={approval.currency} />
-        {approval.return_flight && <Leg label="Back" flight={approval.return_flight} currency={approval.currency} />}
+        <Leg label={tr("Out", "Vajtja")} flight={approval.flight} currency={approval.currency} />
+        {approval.return_flight && <Leg label={tr("Back", "Kthimi")} flight={approval.return_flight} currency={approval.currency} />}
       </div>
 
       <div className="approval-travelers">
         <p className="approval-travelers__title">
-          <UserRound size={14} aria-hidden="true" /> {pluralTravelers(travelers)} · names as on the passport
+          <UserRound size={14} aria-hidden="true" /> {pluralTravelers(travelers)} · {tr("names as on the passport", "emrat si në pasaportë")}
         </p>
         <div className="approval-travelers__grid">
           {names.map((name, index) => {
             const invalid = touched && !isFullName(name);
             return (
               <label key={index} className={`approval-name ${invalid ? "is-invalid" : ""}`}>
-                <span>Traveler {index + 1}</span>
+                <span>{tr("Traveler", "Udhëtari")} {index + 1}</span>
                 <input
                   value={name}
                   onChange={(event) =>
                     setNames((current) => current.map((value, i) => (i === index ? event.target.value : value)))
                   }
-                  placeholder="First and last name"
+                  placeholder={tr("First and last name", "Emri dhe mbiemri")}
                   autoComplete={index === 0 ? "name" : "off"}
                   aria-invalid={invalid}
                 />
@@ -92,7 +93,7 @@ export function ApprovalCard({ approval, selectedSeat, onConfirm, onChooseSeat, 
           })}
         </div>
         {touched && !allValid && (
-          <p className="approval-travelers__error">Add each traveler's first and last name to continue.</p>
+          <p className="approval-travelers__error">{tr("Add each traveler's first and last name to continue.", "Shto emrin dhe mbiemrin e çdo udhëtari për të vazhduar.")}</p>
         )}
       </div>
 
@@ -100,24 +101,24 @@ export function ApprovalCard({ approval, selectedSeat, onConfirm, onChooseSeat, 
         <div className="approval-total">
           {total ? (
             <>
-              <span>Total</span>
+              <span>{tr("Total", "Gjithsej")}</span>
               <strong>{total}</strong>
-              <small>{pluralTravelers(travelers)}{approval.return_flight ? " · both ways" : ""}</small>
+              <small>{pluralTravelers(travelers)}{approval.return_flight ? tr(" · both ways", " · vajtje-ardhje") : ""}</small>
             </>
           ) : (
-            <small>Fare shown at payment</small>
+            <small>{tr("Fare shown at payment", "Çmimi shfaqet te pagesa")}</small>
           )}
-          {selectedSeat && <small className="approval-seat">Seat {selectedSeat}</small>}
+          {selectedSeat && <small className="approval-seat">{tr("Seat", "Vendi")} {selectedSeat}</small>}
         </div>
         <div className="approval-actions approval-actions--large">
           <button type="button" className="pill-btn pill-btn--accent" onClick={submit} aria-disabled={!allValid}>
-            <CreditCard size={16} aria-hidden="true" /> Pay & book
+            <CreditCard size={16} aria-hidden="true" /> {tr("Pay & book", "Paguaj & rezervo")}
           </button>
           <button type="button" className="pill-btn pill-btn--ghost" onClick={onChooseSeat}>
-            <Armchair size={16} aria-hidden="true" /> Seat
+            <Armchair size={16} aria-hidden="true" /> {tr("Seat", "Vendi")}
           </button>
           <button type="button" className="pill-btn pill-btn--ghost" onClick={onCancel}>
-            <X size={16} aria-hidden="true" /> Cancel
+            <X size={16} aria-hidden="true" /> {tr("Cancel", "Anulo")}
           </button>
         </div>
       </div>

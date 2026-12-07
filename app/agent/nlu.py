@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 from difflib import SequenceMatcher
 
 from typing import Any, Protocol
@@ -14,6 +14,18 @@ import anthropic
 from pydantic import ValidationError
 
 from app.core import clock
+from app.core.claude import create_message
+from app.core.europe_airports import (
+    CITY_ALIASES,
+    COUNTRY_ALIASES,
+    country_for,
+    main_cities,
+    EUROPE_AIRPORTS,
+    TOWNS_WITHOUT_AIRPORT,
+    distinct_towns,
+    find_towns_in_text,
+    nearest_airport_for_town,
+)
 from app.agent.conversation import is_complaint_intent
 from app.agent.state import AgentState
 from app.agent.travel_details import (
@@ -63,14 +75,38 @@ Schema:
   } | null,
   "question_topic": "duration" | "arrival" | "departure" | "direct" | "price" | "general" | null,
   "date_shift_days": "integer like 1 for 'a day later', -2 for 'two days earlier', or null",
-  "passenger_names": ["full name exactly as the user wrote it", "..."]
+  "passenger_names": ["full name exactly as the user wrote it", "..."],
+  "origin_place": "the origin place exactly as the user named it, or null",
+  "destination_place": "the destination place exactly as the user named it, or null",
+  "origin_has_no_airport": boolean,
+  "destination_has_no_airport": boolean,
+  "outside_europe_place": "a place OUTSIDE Europe the user wants to fly from/to, or null"
 }
+
+Output: return ONE compact JSON object containing ONLY the keys that have a value. Leave out every
+key that would be null, false or an empty list — they default to that. Example for "flights to Rome
+tomorrow": {"intent": "search_flights", "destination": "FCO", "travel_date": "<tomorrow as YYYY-MM-DD>",
+"needs_clarification": true, "destination_place": "Rome"}
+Resolve relative dates ("nesër", "next Friday", "20 janar") from the "Today" line in the user prompt;
+a day/month without a year means its next occurrence.
 
 Rules:
 - Extract structured slots only. Prefer null over guessing airport codes.
 - The user prompt may include known conversation slots. Preserve them when the current message
   only supplies missing information; replace them only when the user explicitly changes them.
-- Map cities/countries to IATA internally: Tirana→TIA, Frankfurt→FRA, Athens/Greece→ATH, Brussels/Belgium→BRU, etc.
+- Map cities to IATA internally: Tirana→TIA, Frankfurt→FRA, Athens→ATH, Brussels→BRU, etc.
+- A COUNTRY alone ("Greqi", "to Italy") is not an airport: leave that origin/destination null, put the
+  country name in <side>_place and set needs_clarification=true — Pilot will ask which city.
+- Pilot covers flights INSIDE EUROPE only (EU, UK, Switzerland, Norway, Iceland, the Western Balkans,
+  Turkey's Istanbul airports, Cyprus, Moldova). Never return an airport outside Europe.
+- A European town without an airport: return the nearest major airport travellers actually use and set
+  <side>_has_no_airport=true (Lushnjë/Ballsh/Fier/Vlorë/Durrës→TIA, Prizren→PRN, Tetovë→SKP,
+  Bad Homburg→FRA, Oxford→LHR). Always fill <side>_place with the name as the user wrote it.
+- A place outside Europe (Toronto, New York, Dubai, Tokyo…): leave that origin/destination null and put
+  the place name in outside_europe_place. "mars" in Albanian is the month March, not the planet —
+  only treat it as a place when the user clearly means the planet.
+- The user prompt may include the recent conversation. Use it to understand short answers
+  ("toronto", "ballsh", "po") as the answer to the assistant's last question.
 - Set needs_clarification=true when route or date is missing for a travel request.
 - clarification_message: optional short natural question in the user's language. NEVER include IATA codes or ISO dates in this field — use city/country names only. Prefer null; a separate conversational layer may phrase the reply.
 
@@ -127,30 +163,21 @@ _VAGUE_FLIGHT_HINTS = (
     "need a flight",
 )
 
+# Every European city and town Pilot knows → airport code (towns without an airport
+# map to the airport people actually use). See app/core/europe_airports.py.
 _CITY_TO_IATA = {
-    "tirana": "TIA",
-    "tiranë": "TIA",
-    "tirane": "TIA",
-    "durres": "TIA",
-    "durrës": "TIA",
-    "frankfurt": "FRA",
-    "munich": "MUC",
-    "münchen": "MUC",
-    "paris": "CDG",
-    "france": "CDG",
-    "new york": "JFK",
-    "nyc": "JFK",
-    "belgium": "BRU",
-    "belgique": "BRU",
-    "belgi": "BRU",
-    "brussels": "BRU",
-    "bruxelles": "BRU",
-    "berlin": "BER",
-    "barcelona": "BCN",
-    "rome": "FCO",
-    "roma": "FCO",
-    "romë": "FCO",
+    # A country with one main airport is as good as a city ("belgium" → BRU, "Shqipëri" → TIA).
+    **{
+        alias: main_cities(country)[0]
+        for alias, country in COUNTRY_ALIASES.items()
+        if len(main_cities(country)) == 1
+    },
+    **{town: entry[2] for town, entry in TOWNS_WITHOUT_AIRPORT.items()},
+    **CITY_ALIASES,
 }
+# Real words that are also city names ("a nice trip", "pula" = hen in Albanian): only
+# trusted inside an explicit "from X to Y" / "nga X në Y", never in a free scan.
+_AMBIGUOUS_CITY_WORDS = frozenset({"nice", "split", "lion", "pula", "bari", "bordo", "bergen", "faro", "porto"})
 
 _FUZZY_CITY_MIN_SCORE = 0.84
 _FUZZY_CITY_MIN_MARGIN = 0.08
@@ -167,17 +194,7 @@ _NORMALIZED_CITY_TO_IATA = {
     _normalized_place(city): code for city, code in _CITY_TO_IATA.items()
 }
 
-_REGION_ALIASES = {
-    "germany": "Germany",
-    "gjermani": "Germany",
-    "gjermania": "Germany",
-    "spain": "Spain",
-    "spanje": "Spain",
-    "spanjë": "Spain",
-    "greece": "Greece",
-    "greqi": "Greece",
-    "greqia": "Greece",
-}
+_REGION_ALIASES = COUNTRY_ALIASES  # every European country, in English, Albanian and local names
 
 _MONTH_NAMES = {
     "january": 1,
@@ -255,7 +272,7 @@ def _resolve_city_fragment(fragment: str) -> str | None:
     cleaned = _normalized_place(fragment)
     if not cleaned:
         return None
-    if cleaned.upper() in {code for code in _CITY_TO_IATA.values()}:
+    if cleaned.upper() in EUROPE_AIRPORTS:
         return cleaned.upper()
     exact = _NORMALIZED_CITY_TO_IATA.get(cleaned)
     if exact:
@@ -318,6 +335,21 @@ def _region_context_from_message(message: str) -> tuple[str | None, str | None]:
         destination_region = (
             _resolve_region_fragment(goal_match.group(1)) if goal_match else None
         )
+    if origin_region is None or destination_region is None:
+        # A country anywhere in the message ("dua te shkoj ne greqi neser"): "nga/from"
+        # before it makes it the origin, anything else the destination.
+        words = _normalized_place(message).split()
+        for index in range(len(words)):
+            for size in (3, 2, 1):
+                country = COUNTRY_ALIASES.get(" ".join(words[index : index + size]))
+                if country is None:
+                    continue
+                before = words[index - 1] if index else ""
+                if before in {"nga", "from"}:
+                    origin_region = origin_region or country
+                elif destination_region is None and country != origin_region:
+                    destination_region = country
+                break
     return origin_region, destination_region
 
 
@@ -390,6 +422,12 @@ def _partial_route_from_message(message: str) -> tuple[str | None, str | None]:
         if parsed_destination:
             return None, parsed_destination
 
+    nga_only = re.search(r"\bnga\s+([a-zçë\u00c0-\u024f ]+?)(?:\s+(?:më|me|sot|neser|nesër|diten|ditën)\b|[,.!?]|$)", lowered)
+    if nga_only and not re.search(r"\b(?:në|ne|per|për|drejt)\b", lowered[nga_only.end():]):
+        parsed_origin = _resolve_city_fragment(nga_only.group(1).strip())
+        if parsed_origin:
+            return parsed_origin, None
+
     from_only = re.search(r"\bfrom\s+(.+?)(?:\s+to\b|[,.]|$)", lowered)
     if from_only:
         parsed_origin = _resolve_city_fragment(from_only.group(1).strip())
@@ -397,12 +435,27 @@ def _partial_route_from_message(message: str) -> tuple[str | None, str | None]:
             return parsed_origin, None
 
     found: list[str] = []
+    normalized_message = f" {_normalized_place(message)} "
+    hits: list[tuple[int, str]] = []
+    taken: list[tuple[int, int]] = []
     for city, code in sorted(_CITY_TO_IATA.items(), key=lambda item: len(item[0]), reverse=True):
-        if city in lowered and code not in found:
+        if city in _AMBIGUOUS_CITY_WORDS:
+            continue
+        position = normalized_message.find(f" {city} ")
+        if position < 0 or any(start <= position < stop for start, stop in taken):
+            continue
+        taken.append((position, position + len(city) + 1))
+        hits.append((position, code))
+    for _position, code in sorted(hits):
+        if code not in found:
             found.append(code)
     if len(found) >= 2:
         return found[0], found[1]
     if len(found) == 1:
+        position = min(position for position, code in hits if code == found[0])
+        before = normalized_message[:position].split()[-1:] or [""]
+        if before[0] in {"nga", "from"}:  # "nga Tirana, dua te shkoj..." names the origin
+            return found[0], None
         return None, found[0]
     for token in re.findall(r"[a-z\u00c0-\u024f]+", lowered):
         parsed_city = _resolve_city_fragment(token)
@@ -464,6 +517,14 @@ def _parse_named_month_dates(message: str) -> tuple[str | None, str | None]:
         outbound = date(year, month, day_values[0])
     except ValueError:
         return None, None
+    if explicit_year is None and outbound < clock.today() - timedelta(days=7):
+        # "20 janar" said in December means next January, not one already gone.
+        # A date only days ago stays "already passed" — likely a slip, so we ask.
+        year += 1
+        try:
+            outbound = date(year, month, day_values[0])
+        except ValueError:
+            return None, None
     return_date = None
     if len(day_values) == 2:
         try:
@@ -483,7 +544,19 @@ def _date_clarification(state: AgentState, *, ambiguous: bool = False) -> str:
     return "That date has already passed. Which date, today or in the future, would you prefer?"
 
 
-def _same_route_clarification(state: AgentState) -> str:
+def _same_route_clarification(state: AgentState, code: str | None = None) -> str:
+    from app.agent.coverage import NOTED_TOWNS_KEY, shared_airport_message
+
+    shared_code = code or state.flight_search.origin or state.flight_search.destination
+    mentioned = [town for _position, town in find_towns_in_text(state.user_message)]
+    mentioned += [t for t in state.user_context.get(NOTED_TOWNS_KEY, "").split("|") if t]
+    towns = [
+        town
+        for town in distinct_towns(mentioned)
+        if (nearest := nearest_airport_for_town(town)) and nearest.airport == shared_code
+    ]
+    if towns and shared_code:
+        return shared_airport_message(state, towns, shared_code)
     if state.language == Language.SQ:
         return "Nisja dhe destinacioni janë i njëjti aeroport. Ku dëshironi të fluturoni?"
     return "Your departure and destination are the same airport. Where would you like to fly to?"
@@ -505,7 +578,7 @@ def _validated_route_and_return(state: AgentState, slots: TravelSlots) -> tuple[
             update={
                 "destination": None,
                 "needs_clarification": True,
-                "clarification_message": _same_route_clarification(state),
+                "clarification_message": _same_route_clarification(state, origin.strip().upper()),
             },
         ), True
 
@@ -638,10 +711,21 @@ def route_change_requested(state: AgentState, slots: TravelSlots) -> bool:
         return False
 
     origin_region, destination_region = _region_context_from_message(state.user_message)
+    origin_region = origin_region or country_for(slots.origin_place)
+    destination_region = destination_region or country_for(slots.destination_place)
+    # A country with one airport is just a city ("belgium" → BRU): not a region question.
+    if origin_region and len(main_cities(origin_region)) == 1:
+        origin_region = None
+    if destination_region and len(main_cities(destination_region)) == 1:
+        destination_region = None
     if origin_region or destination_region:
         return True
 
     parsed_origin, parsed_destination = _partial_route_from_message(state.user_message)
+    if parsed_destination and not parsed_origin and slots.origin:
+        if parsed_destination.upper() == slots.origin.upper():
+            # A bare city that answered "where from?" ("Pristina") is the origin, not a new destination.
+            parsed_origin, parsed_destination = parsed_destination, None
     message_origin = (parsed_origin or "").upper() or None
     message_destination = (parsed_destination or "").upper() or None
     if not message_origin and not message_destination:
@@ -691,7 +775,26 @@ def prepare_route_update(state: AgentState, slots: TravelSlots) -> None:
     from app.agent.conversation import reset_for_new_search
 
     parsed_origin, parsed_destination = _partial_route_from_message(state.user_message)
+    awaiting = state.user_context.pop(AWAITING_SLOT_KEY, None)
+    if (
+        awaiting == "origin"
+        and parsed_destination
+        and not parsed_origin
+        and not _DIRECTION_WORDS.search(state.user_message)
+    ):
+        # Pilot just asked "where from?" and the answer is a bare place name ("ballsh").
+        parsed_origin, parsed_destination = parsed_destination, None
+        if slots.destination and slots.destination.upper() == parsed_origin and not slots.origin:
+            slots = slots.model_copy(update={"origin": parsed_origin, "destination": None})
     origin_region, destination_region = _region_context_from_message(state.user_message)
+    # Claude names the place it understood; a country there means "which city?".
+    origin_region = origin_region or country_for(slots.origin_place)
+    destination_region = destination_region or country_for(slots.destination_place)
+    # A country with one airport needs no question (Albania → Tirana, Malta, Kosovo…).
+    if origin_region and len(main_cities(origin_region)) == 1:
+        parsed_origin, origin_region = main_cities(origin_region)[0], None
+    if destination_region and len(main_cities(destination_region)) == 1:
+        parsed_destination, destination_region = main_cities(destination_region)[0], None
     new_origin = (parsed_origin or "").upper() or None
     new_destination = (parsed_destination or "").upper() or None
 
@@ -773,10 +876,72 @@ def _should_update_intent(state: AgentState, reconciled_intent: str | None) -> b
     return True
 
 
+_RELATIVE_DAYS = (
+    # longest first: "pasnesër" before "nesër"
+    (re.compile(r"\b(day after tomorrow|pasneser|pasnesër|pasnesre)\b", re.IGNORECASE), 2),
+    (re.compile(r"\b(tomorrow|neser|nesër|nesre|diten e neserme|ditën e nesërme|nesermen|nesërmen)\b", re.IGNORECASE), 1),
+    (re.compile(r"\b(today|sot)\b", re.IGNORECASE), 0),
+)
+
+
+def _parse_relative_date(message: str) -> str | None:
+    """"nesër" / "tomorrow" / "sot" → an ISO date (None when not mentioned)."""
+    for pattern, days in _RELATIVE_DAYS:
+        if pattern.search(message):
+            return (clock.today() + timedelta(days=days)).isoformat()
+    return None
+
+
+# The user's usual departure airport (set per turn by the API from their preferences),
+# and the code Pilot offered in its last question ("Usually from Tirana — again?").
+HOME_AIRPORT_KEY = "home_airport"
+HOME_SUGGESTED_KEY = "home_airport_suggested"
+HOME_DECLINED_KEY = "home_airport_declined"
+_YES = re.compile(
+    r"^\s*(po|yes|yep|yeah|ok|okay|sure|patjeter|patjetër|dakord|sigurisht|of course|please do|"
+    r"po,? (?:ta |e )?perdor\w*|po,? (?:ta |e )?përdor\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def accepts_home_suggestion(message: str) -> bool:
+    return bool(_YES.search(message)) and not re.search(r"\b(jo|no|not)\b", message, re.IGNORECASE)
+
+
+# Set when Pilot's reply asked for one side of the route ("origin" / "destination").
+AWAITING_SLOT_KEY = "awaiting_slot"
+_DIRECTION_WORDS = re.compile(r"\b(nga|from|to|ne|në|drejt|per|për|into)\b", re.IGNORECASE)
+
+
 def enrich_travel_slots(state: AgentState, slots: TravelSlots) -> TravelSlots:
     """Merge heuristic city/route parsing into NLU output when slots are incomplete."""
     parsed_origin, parsed_destination = _partial_route_from_message(state.user_message)
+    suggested_home = state.user_context.pop(HOME_SUGGESTED_KEY, None)
+    if suggested_home and re.match(r"^\s*(jo|no|nope|nah)\b", state.user_message, re.IGNORECASE):
+        state.user_context[HOME_DECLINED_KEY] = suggested_home  # don't offer it again this conversation
+    if suggested_home and not parsed_origin and accepts_home_suggestion(state.user_message):
+        parsed_origin = suggested_home  # "po" to "Usually from Tirana — use it again?"
+        slots = slots.model_copy(update={"origin": suggested_home, "needs_clarification": False})
+    awaiting = state.user_context.pop(AWAITING_SLOT_KEY, None)
+    if (
+        awaiting == "origin"
+        and parsed_destination
+        and not parsed_origin
+        and not _DIRECTION_WORDS.search(state.user_message)
+    ):
+        # Pilot just asked "where from?" and the answer is a bare place name ("ballsh").
+        parsed_origin, parsed_destination = parsed_destination, None
+        if slots.destination and slots.destination.upper() == parsed_origin and not slots.origin:
+            slots = slots.model_copy(update={"origin": parsed_origin, "destination": None})
     origin_region, destination_region = _region_context_from_message(state.user_message)
+    # Claude names the place it understood; a country there means "which city?".
+    origin_region = origin_region or country_for(slots.origin_place)
+    destination_region = destination_region or country_for(slots.destination_place)
+    # A country with one airport needs no question (Albania → Tirana, Malta, Kosovo…).
+    if origin_region and len(main_cities(origin_region)) == 1:
+        parsed_origin, origin_region = main_cities(origin_region)[0], None
+    if destination_region and len(main_cities(destination_region)) == 1:
+        parsed_destination, destination_region = main_cities(destination_region)[0], None
     parsed_outbound, parsed_return = _parse_named_month_dates(state.user_message)
     # Deterministic, literal matches outrank an LLM guess for the same message.
     origin = (parsed_origin or slots.origin or "").upper() or None
@@ -834,6 +999,8 @@ def enrich_travel_slots(state: AgentState, slots: TravelSlots) -> TravelSlots:
     if destination and destination != slots.destination:
         updates["destination"] = destination
 
+    if not parsed_outbound and not slots.travel_date:
+        parsed_outbound = _parse_relative_date(state.user_message)
     if parsed_outbound:
         updates["travel_date"] = parsed_outbound
     if parsed_return and not slots.return_date:
@@ -1121,7 +1288,10 @@ class LlmNluExtractor:
         )
 
     def extract(self, state: AgentState) -> TravelSlots:
+        history = state.recent_conversation()
         user_prompt = (
+            (f"Recent conversation (oldest first):\n{history}\n\n" if history else "")
+            + f"Today: {clock.today().isoformat()} ({clock.today().strftime('%A')})\n"
             f"User message: {state.user_message}\n"
             f"Language hint: {state.language.value}\n"
             f"Known origin: {state.flight_search.origin or 'null'}\n"
@@ -1134,11 +1304,14 @@ class LlmNluExtractor:
         )
 
         try:
-            response = self._client.messages.create(
-                model=self._settings.anthropic_model,
-                max_tokens=512,
+            response = create_message(
+                self._client,
+                self._settings,
+                component="understanding",
                 system=NLU_SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": user_prompt}],
+                user_prompt=user_prompt,
+                max_tokens=1024,
+                fast=True,
             )
         except anthropic.APITimeoutError as exc:
             raise NluError(
@@ -1161,8 +1334,10 @@ class LlmNluExtractor:
             state.token_usage += int(getattr(usage, "output_tokens", 0) or 0)
 
         state.llm_call_count += 1
+        if getattr(response, "stop_reason", None) == "max_tokens":
+            raise NluError("LLM NLU reply was cut off (max_tokens).")
         try:
-            payload = extract_json_object(text_blocks[0])
+            payload = extract_json_object("".join(text_blocks))
         except PlanningError as exc:
             raise NluError("LLM NLU returned invalid JSON.") from exc
         slots = parse_travel_slots_payload(_sanitize_dialogue_payload(payload))

@@ -89,7 +89,7 @@ def test_hitl_cancel_aborts_without_booking_row(tmp_path) -> None:
     store.save(state)
 
     assert success is True
-    assert message == "Booking request cancelled."
+    assert message.startswith("Booking request cancelled.")
     assert state.pending_approval is None
     assert state.booking.booking_id is None
     assert state.plan.steps[2].status == StepStatus.SKIPPED

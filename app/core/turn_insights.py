@@ -10,7 +10,7 @@ a no-op, so the agent never depends on this module.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -21,6 +21,18 @@ Component = Literal["understanding", "planning", "phrasing"]
 
 
 @dataclass
+class ClaudeCall:
+    step: str  # "understanding" / "planning" / "phrasing"
+    ms: int
+    model: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: float | None = None  # None when the model's price isn't known
+
+
+@dataclass
 class TurnInsights:
     understanding_source: Source | None = None
     intent: str | None = None
@@ -28,15 +40,21 @@ class TurnInsights:
     understood: dict[str, object] = field(default_factory=dict)
     plan_source: Source | None = None
     fallbacks: list[Component] = field(default_factory=list)
+    calls: list[ClaudeCall] = field(default_factory=list)  # every Claude call this turn, in order
+    progress: Callable[[str], None] | None = None  # live status for streaming ("understanding", …)
+
+    @property
+    def cost_usd(self) -> float:
+        return round(sum(call.cost_usd or 0.0 for call in self.calls), 6)
 
 
 _current: ContextVar[TurnInsights | None] = ContextVar("pilot_turn_insights", default=None)
 
 
 @contextmanager
-def collect_turn_insights() -> Iterator[TurnInsights]:
+def collect_turn_insights(progress: Callable[[str], None] | None = None) -> Iterator[TurnInsights]:
     """Collect insights for the duration of one request."""
-    insights = TurnInsights()
+    insights = TurnInsights(progress=progress)
     token = _current.set(insights)
     try:
         yield insights
@@ -77,3 +95,23 @@ def note_fallback(component: Component) -> None:
     insights = _current.get()
     if insights is not None and component not in insights.fallbacks:
         insights.fallbacks.append(component)
+
+
+def note_claude_call(call: ClaudeCall) -> None:
+    """Record one Claude call: how long it took, the tokens and what it cost."""
+    insights = _current.get()
+    if insights is not None:
+        insights.calls.append(call)
+
+
+def note_progress(stage: str) -> None:
+    """Tell a streaming client what Pilot is doing right now (no-op otherwise)."""
+    insights = _current.get()
+    if insights is not None and insights.progress is not None:
+        insights.progress(stage)
+
+
+def current_turn_cost() -> float:
+    """Cost of this turn's Claude calls so far, in USD (0 outside a request)."""
+    insights = _current.get()
+    return insights.cost_usd if insights is not None else 0.0

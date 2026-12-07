@@ -5,6 +5,7 @@ import re
 from app.agent.state import AgentState
 from app.agent.workers.base import WorkerResult
 from app.config import Settings, get_settings
+from app.core.turn_insights import note_progress
 from app.core.errors import (
     CIRCUIT_OPEN_USER_MESSAGE,
     ErrorCode,
@@ -22,8 +23,16 @@ _IATA_ROUTE_PATTERN = re.compile(
     r"\b([A-Za-z]{3})\b\s*(?:to|-)\s*\b([A-Za-z]{3})\b",
     re.IGNORECASE,
 )
+# "15 March", "15 mars 2027" — only real month names, so "1 person" or "2 passengers"
+# are never read as a date.
+_MONTH_WORDS = (
+    r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+    r"|janar|shkurt|mars|prill|maj|qershor|korrik|gusht|shtator|tetor|n[eë]ntor|dhjetor"
+)
 _DATE_PATTERN = re.compile(
-    r"\b(\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}(?:\s+\d{4})?)\b",
+    rf"\b(\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}\s+(?:{_MONTH_WORDS})(?:\s+\d{{4}})?)\b",
+    re.IGNORECASE,
 )
 _FLIGHT_NUMBER_PATTERN = re.compile(r"\b([A-Za-z]{2}\s*\d{1,4})\b")
 _OPTION_INDEX_PATTERN = re.compile(
@@ -310,6 +319,7 @@ class FlightSearchService:
         )
 
     def search_flights(self, state: AgentState) -> WorkerResult:
+        note_progress("searching")
         origin = state.flight_search.origin
         destination = state.flight_search.destination
         if not origin or not destination:

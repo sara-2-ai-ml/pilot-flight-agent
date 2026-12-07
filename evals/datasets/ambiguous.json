@@ -4,7 +4,7 @@
   "cases": [
     {
       "id": "ambiguous-cheapest-fare",
-      "description": "Cheapest-fare intent triggers ask-user because mock API has no reliable prices.",
+      "description": "Cheapest-fare intent lists the flights and points out the cheapest; Pilot waits for the customer to choose.",
       "tags": ["pricing", "ask_user"],
       "turns": [
         {
@@ -15,7 +15,7 @@
       "expectations": {
         "outcome": "ask_user",
         "http_status": 200,
-        "message_contains": ["schedule"],
+        "message_contains": ["Cheapest", "The choice is yours"],
         "pending_approval": false,
         "plan_status": "completed",
         "booking_created": false

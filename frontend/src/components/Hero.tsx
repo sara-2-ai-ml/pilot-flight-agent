@@ -1,21 +1,23 @@
+import { useI18n } from "../i18n";
 import { TicketScene } from "./TicketScene";
 import { ArrowRight, Briefcase, Check, Gift, Languages, Lock, Plane, Sun } from "lucide-react";
 
 type HeroProps = { onOpenChat: () => void };
 
 const IDEAS = [
-  { icon: Gift, label: "Home to Tirana for Christmas" },
-  { icon: Sun, label: "A long weekend in Rome" },
-  { icon: Briefcase, label: "Frankfurt for a Monday meeting" },
+  { icon: Gift, en: "Home to Tirana for Christmas", sq: "Në shtëpi në Tiranë për Krishtlindje" },
+  { icon: Sun, en: "A long weekend in Rome", sq: "Një fundjavë e gjatë në Romë" },
+  { icon: Briefcase, en: "Frankfurt for a Monday meeting", sq: "Frankfurt për një takim të hënën" },
 ];
 
 const PROMISES = [
-  { icon: Check, label: "You approve every booking" },
-  { icon: Languages, label: "Speaks English & Shqip" },
-  { icon: Lock, label: "Personal data kept out of logs" },
+  { icon: Check, en: "You approve every booking", sq: "Ti miraton çdo rezervim" },
+  { icon: Languages, en: "Speaks English & Shqip", sq: "Flet shqip dhe anglisht" },
+  { icon: Lock, en: "Personal data kept out of logs", sq: "Të dhënat personale nuk ruhen në log" },
 ];
 
 export function Hero({ onOpenChat }: HeroProps) {
+  const { tr } = useI18n();
   return (
     <section className="hero hero--human">
       <svg className="flight-arc" viewBox="0 0 1200 400" preserveAspectRatio="none" aria-hidden="true">
@@ -24,44 +26,49 @@ export function Hero({ onOpenChat }: HeroProps) {
 
       <div className="hero-grid">
         <div className="hero-left">
-          <p className="hero-hello">Hi, I’m Pilot — your travel companion.</p>
+          <p className="hero-hello">{tr("Hi, I’m Pilot — your travel companion.", "Përshëndetje, jam Pilot — shoqëruesi yt i udhëtimit.")}</p>
           <h1 className="hero-headline">
-            Where to <em>next?</em>
+            {tr("Where to", "Ku do")} <em>{tr("next?", "shkosh?")}</em>
           </h1>
           <p className="hero-copy hero-copy--human">
-            Tell me about your trip the way you’d tell a friend. I’ll find the flights, double-check
-            the details, and only book when you say yes.
+            {tr(
+              "Tell me about your trip the way you’d tell a friend. I’ll find the flights, double-check the details, and only book when you say yes.",
+              "Më trego për udhëtimin siç do t’i tregoje një shoku. Gjej fluturimet, kontrolloj detajet dhe rezervoj vetëm kur thua po.",
+            )}
           </p>
 
           <div className="hero-actions">
             <button type="button" className="pill-btn hero-cta" onClick={onOpenChat}>
-              Plan my trip
+              {tr("Plan my trip", "Planifiko udhëtimin")}
               <ArrowRight size={18} />
             </button>
           </div>
 
           <div className="idea-row">
-            <span>Try:</span>
-            {IDEAS.map(({ icon: Icon, label }) => (
-              <button key={label} type="button" className="idea-chip" onClick={onOpenChat}>
+            <span>{tr("Try:", "Provo:")}</span>
+            {IDEAS.map(({ icon: Icon, en, sq }) => (
+              <button key={en} type="button" className="idea-chip" onClick={onOpenChat}>
                 <Icon size={14} aria-hidden="true" />
-                {label}
+                {tr(en, sq)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="hero-right" id="how-it-works">
-          <div className="chat-preview" role="img" aria-label="Example conversation: Pilot finds a morning flight from Tirana to Frankfurt and waits for your yes before booking">
+          <div className="chat-preview" role="img" aria-label={tr("Example conversation: Pilot finds a morning flight from Tirana to Frankfurt and waits for your yes before booking", "Shembull bisede: Pilot gjen një fluturim mëngjesi nga Tirana në Frankfurt dhe pret miratimin tënd para se të rezervojë")}>
             <div className="chat-preview__msg chat-preview__msg--me" aria-hidden="true">
-              Can you get me to Frankfurt on the 20th? Early is fine ☕
+              {tr("Can you get me to Frankfurt on the 20th? Early is fine ☕", "Më çon dot në Frankfurt më 20? Herët s’ka problem ☕")}
             </div>
 
             <div className="chat-preview__row" aria-hidden="true">
               <span className="chat-preview__avatar"><Plane size={15} /></span>
               <div className="chat-preview__msg chat-preview__msg--pilot">
-                Found 3 flights. The <strong>06:30</strong> lands at 08:45 — just in time for breakfast in Frankfurt.
-                Shall I hold it for you?
+                {tr("Found 3 flights. The", "Gjeta 3 fluturime. Ai i")} <strong>06:30</strong>{" "}
+                {tr(
+                  "lands at 08:45 — just in time for breakfast in Frankfurt. Shall I hold it for you?",
+                  "zbret në 08:45 — në kohë për mëngjes në Frankfurt. Ta mbaj?",
+                )}
               </div>
             </div>
 
@@ -71,21 +78,21 @@ export function Hero({ onOpenChat }: HeroProps) {
                   <TicketScene />
                   <div className="ticket__brand">
                     <span>Pilot</span>
-                    <small>Boarding pass · preview</small>
+                    <small>{tr("Boarding pass · preview", "Kartë imbarkimi · shembull")}</small>
                   </div>
                   <span className="ticket__flight">LH 001</span>
 
                   <div className="ticket__route">
                     <div className="ticket__city">
                       <strong>TIA</strong>
-                      <span>Tirana</span>
+                      <span>{tr("Tirana", "Tiranë")}</span>
                     </div>
                     <div className="ticket__path">
                       <svg viewBox="0 0 128 40">
                         <path d="M4 34 Q 64 -6 124 34" />
                       </svg>
                       <span className="ticket__plane"><Plane size={18} strokeWidth={2} /></span>
-                      <em>2h 15m · nonstop</em>
+                      <em>{tr("2h 15m · nonstop", "2o 15m · pa ndalesë")}</em>
                     </div>
                     <div className="ticket__city ticket__city--end">
                       <strong>FRA</strong>
@@ -95,10 +102,10 @@ export function Hero({ onOpenChat }: HeroProps) {
                 </div>
 
                 <div className="ticket__grid">
-                  <div><small>Date</small>Sun 20 Dec</div>
-                  <div><small>Departs</small>06:30</div>
-                  <div><small>Arrives</small>08:45</div>
-                  <div><small>Seat</small>12A <i>window</i></div>
+                  <div><small>{tr("Date", "Data")}</small>{tr("Sun 20 Dec", "Die 20 Dhj")}</div>
+                  <div><small>{tr("Departs", "Nisja")}</small>06:30</div>
+                  <div><small>{tr("Arrives", "Mbërritja")}</small>08:45</div>
+                  <div><small>{tr("Seat", "Vendi")}</small>12A <i>{tr("window", "dritare")}</i></div>
                 </div>
               </div>
 
@@ -112,25 +119,25 @@ export function Hero({ onOpenChat }: HeroProps) {
                   <text><textPath href="#stampCircle" startOffset="2%">PILOT · TIA ✈ FRA · 2026 ·</textPath></text>
                   <path d="M31 41 l6 6 l13 -14" className="ticket__stamp-tick" />
                 </svg>
-                <small>Your call</small>
-                <span className="ticket__yes">Book it</span>
-                <span className="ticket__no">Not yet</span>
+                <small>{tr("Your call", "Vendos ti")}</small>
+                <span className="ticket__yes">{tr("Book it", "Rezervoje")}</span>
+                <span className="ticket__no">{tr("Not yet", "Jo ende")}</span>
               </div>
               <span className="ticket__shine" />
             </div>
 
             <p className="chat-preview__note" aria-hidden="true">
-              <Lock size={12} /> Nothing is booked until you tap “Book it”.
+              <Lock size={12} /> {tr("Nothing is booked until you tap “Book it”.", "Asgjë nuk rezervohet derisa të shtypësh “Rezervoje”.")}
             </p>
           </div>
         </div>
       </div>
 
-      <ul className="promise-row" aria-label="What Pilot promises">
-        {PROMISES.map(({ icon: Icon, label }) => (
-          <li key={label}>
+      <ul className="promise-row" aria-label={tr("What Pilot promises", "Çfarë premton Pilot")}>
+        {PROMISES.map(({ icon: Icon, en, sq }) => (
+          <li key={en}>
             <Icon size={14} aria-hidden="true" />
-            {label}
+            {tr(en, sq)}
           </li>
         ))}
       </ul>

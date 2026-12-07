@@ -2,16 +2,23 @@
 
 Stateful agentic flight booking with structured planning, workers, MCP, and human-in-the-loop approval.
 
-The agent accepts English or Albanian chat messages, builds a structured plan, executes flight and booking workers, and pauses for human approval before any write to the booking store.
+The agent accepts English or Albanian chat messages, builds a structured plan, executes flight and booking workers, and pauses for human approval before any write to the booking store. Coverage is limited to European airports for now.
 
 ## Features
 
-- FastAPI API with authenticated chat, approval, history, trip, and checkout endpoints
+- FastAPI API with authenticated chat, streaming chat, approval, history, trip, preference, and checkout endpoints
 - Agent loop with plan execution, reflection, replanning, and budget limits
 - NLU + conversational prompts (Claude or mock heuristics) for natural EN/SQ chat
+- Two Claude models: a fast model (Haiku 5.5) to understand messages and word replies, and a stronger one (Sonnet 5.5) to plan; prompt caching on the fixed instructions
+- Europe-only coverage: 124 airports in 39 countries; towns without an airport map to the nearest one (Lushnjë → Tirana) and Pilot says so; a country asks for the city; places outside Europe get a clear answer
+- Learned preference: after two searches from the same airport, Pilot offers it as the usual departure (never assumed, can be forgotten)
+- Live progress over Server-Sent Events (`/chat/stream`): "Understanding… Searching flights…", while the final reply still passes the output guardrails whole
+- "How Pilot thought" panel: what was understood, the plan, tools called, safety checks, and per-call time and estimated cost
+- Limited mode: if Claude can't be reached, built-in rules take over and the UI says so
 - Mock flight API and mock planner for local development (no API keys required)
 - Human-in-the-loop booking approval before PostgreSQL writes
 - HttpOnly-cookie login, per-user conversation ownership, and persistent chat/trip history
+- Bilingual website (SQ | EN switch, remembered per browser); the public landing page needs no login, sign-in is asked for when searching
 - Input/output guardrails, rate limiting, and prompt-injection detection
 - MCP tool integration (`TOOLS_MODE=direct` or `TOOLS_MODE=mcp`)
 - Eval suite with metrics, regression gate, and JSON/Markdown reports
@@ -24,12 +31,12 @@ The agent accepts English or Albanian chat messages, builds a structured plan, e
 
 Optional (only for live integrations):
 
-- `ANTHROPIC_API_KEY` — real NLU, conversational replies, and planning (`NLU_USE_MOCK=false`, `PLANNER_USE_MOCK=false`)
+- `ANTHROPIC_API_KEY` — real NLU, conversational replies, and planning (`NLU_USE_MOCK=false`, `PLANNER_USE_MOCK=false`); models are set with `ANTHROPIC_MODEL` and `ANTHROPIC_FAST_MODEL`
 - Lufthansa / Aviationstack credentials — live flight data (`FLIGHT_API_USE_MOCK=false`)
 
 ## System design
 
-**What the system does:** accepts natural-language messages (EN/SQ), extracts intent and route, builds a structured plan, runs flight search, and **pauses for human approval** before any database write. Each conversation (`conversation_id`) holds full state — this is not a stateless chat API.
+**What the system does:** accepts natural-language messages (EN/SQ), extracts intent and route, checks the route is inside Europe, builds a structured plan, runs flight search, and **pauses for human approval** before any database write. Each conversation (`conversation_id`) holds full state — this is not a stateless chat API.
 
 ### 1. High-level view (containers)
 
@@ -44,13 +51,13 @@ flowchart LR
     end
     subgraph External
         Claude["Anthropic API\nNLU · planner · prompts"]
-        Flights["Flight API\nmock / Aviationstack"]
+        Flights["Flight API\nmock / Aviationstack / Lufthansa"]
     end
     subgraph Persist
-        PostgreSQL["PostgreSQL\nusers · sessions · conversations\nbookings · audit"]
+        PostgreSQL["PostgreSQL\nusers · sessions · conversations\nbookings · audit · preferences"]
     end
 
-    UI -->|"auth · chat · history\ntrips · approvals · checkout"| API
+    UI -->|"auth · chat (+ SSE stream) · history\ntrips · approvals · checkout · preferences"| API
     API --> Agent
     API -->|"sessions · owned state · history"| PostgreSQL
     Agent -.->|"optional"| Claude
@@ -60,13 +67,14 @@ flowchart LR
 
 | Component | Purpose |
 |-----------|---------|
-| **React UI** | Chat, seat selection, approval screen — calls the API via `/api` proxy |
+| **React UI** | Bilingual landing page, chat, seat selection, approval screen — calls the API via `/api` proxy |
 | **FastAPI** | HTTP, guardrails, rate limits, trace_id — no heavy business logic |
-| **Agent runtime** | NLU → clarification → plan → workers → reflection — core product logic |
+| **Agent runtime** | NLU → Europe coverage → clarification → plan → workers → reflection — core product logic |
 | **State store** | Persistent PostgreSQL `AgentState` per owned `conversation_id` (plan, flights, pending approval) |
-| **Anthropic** | When `*_USE_MOCK=false`: understands text, plans steps, generates natural prompts |
-| **Flight API** | Returns schedules (mock or live); mock mode has no reliable pricing |
-| **PostgreSQL** | Users, sessions, conversations, bookings, and audit records; writes only after approval |
+| **Anthropic** | When `*_USE_MOCK=false`: understands text and words replies (fast model), plans steps (main model) |
+| **Flight API** | Returns schedules (mock or live); mock mode returns deterministic demo flights with demo fares |
+| **Price questions** | "Cheapest flight" lists all flights and points out the cheapest; the customer always chooses |
+| **PostgreSQL** | Users, sessions, conversations, bookings, audit records, and learned preferences; bookings are written only after approval |
 
 ---
 
@@ -80,6 +88,7 @@ flowchart TB
     end
     subgraph Understand["Understanding"]
         NLU["NLU\nintent + slots"]
+        COV["Coverage\nEurope · nearest airport"]
         CONV["Conversational\nnatural prompts"]
         TD["Travel details\npax · prefs"]
     end
@@ -97,9 +106,9 @@ flowchart TB
         BD["Budget"]
     end
 
-    MSG --> G --> NLU
-    NLU -->|missing info| CONV
-    NLU --> TD --> PL --> CO
+    MSG --> G --> NLU --> COV
+    COV -->|outside Europe / missing info| CONV
+    COV --> TD --> PL --> CO
     CO --> FW & BW --> RF
     RF -->|REPLAN| RP --> PL
     RF -->|RETRY| CO
@@ -110,6 +119,8 @@ flowchart TB
 |-------|--------|---------|
 | **Guardrails** | `app/guardrails/` | Blocks unsafe input, rate-limits, sanitizes output |
 | **NLU** | `app/agent/nlu.py` | Extracts structured slots — not customer-facing copy |
+| **Coverage** | `app/agent/coverage.py`, `app/core/europe_airports.py` | Keeps routes inside Europe; maps towns to the nearest airport and says so; asks for the city when given a country |
+| **Preferences** | `app/agent/preferences.py` | Learns the usual departure airport per user; offered as a suggestion, never assumed |
 | **Conversational** | `app/agent/conversational_prompts.py` | Natural chat text for questions (no airport codes in copy) |
 | **Travel details** | `app/agent/travel_details.py` | Before book: one-way/round-trip, passengers, preferences |
 | **Planner** | `app/agent/planning.py` | Steps: search → validate → create_booking |
@@ -170,9 +181,14 @@ erDiagram
   "intent": "search_flights | book_flight | greeting | other",
   "origin": "TIA",
   "destination": "FRA",
-  "travel_date": "2025-09-15",
+  "origin_place": "Lushnjë",
+  "origin_has_no_airport": true,
+  "travel_date": "2027-03-15",
   "trip_type": "one_way | round_trip",
+  "return_date": null,
   "passengers": 1,
+  "dialogue_act": "select_flight | change_dates | change_route | cancel | ...",
+  "outside_europe_place": null,
   "needs_clarification": false
 }
 ```
@@ -181,6 +197,9 @@ erDiagram
 |------|---------|
 | `intent` | Search vs book vs greeting |
 | `origin` / `destination` | IATA **inside the system** — the user sees city names in chat |
+| `origin_place` / `*_has_no_airport` | The town the user named, when it has no airport and the nearest one is used |
+| `outside_europe_place` | A place outside Europe (e.g. "Toronto"); Pilot explains it only covers Europe |
+| `dialogue_act` | What the message does in the conversation (pick a flight, change dates, cancel…) |
 | `needs_clarification` | If true → loop pauses and asks via the conversational layer |
 
 ---
@@ -236,6 +255,7 @@ sequenceDiagram
 |----------|---------|
 | `POST /auth/login` | Creates the HttpOnly session required by protected endpoints |
 | `POST /chat` | New turn — READ tools only + pending approval |
+| `POST /chat/stream` | Same turn as Server-Sent Events: `status` events while working, then one `done` event with the `/chat` body |
 | `POST /approvals/confirm` | Confirms and executes an owned pending booking |
 | `POST /approvals/cancel` | Clears approval, no DB write |
 | `POST /checkout/complete` | Mock payment form followed by the same approved booking execution |
@@ -276,12 +296,14 @@ sequenceDiagram
 
 | Setting | Offline/default | Optional live mode |
 |---------|-----------------|--------------------|
-| `NLU_USE_MOCK` | Regex + city lists | Claude NLU |
-| `PLANNER_USE_MOCK` | Mock plan | Claude plan JSON |
-| `FLIGHT_API_USE_MOCK` | 3 mock LH flights | Aviationstack / Lufthansa |
+| `NLU_USE_MOCK` | Regex + city lists | Claude NLU and replies (`ANTHROPIC_FAST_MODEL`, Haiku 5.5) |
+| `PLANNER_USE_MOCK` | Mock plan | Claude plan JSON (`ANTHROPIC_MODEL`, Sonnet 5.5) |
+| `FLIGHT_API_USE_MOCK` | 3 mock LH flights with demo fares | Aviationstack / Lufthansa |
 | `TOOLS_MODE` | `direct` | `mcp` over stdio |
 
 Values in `.env` take precedence over shell env for `NLU_USE_MOCK` / `PLANNER_USE_MOCK`.
+
+If Claude can't be reached during a turn (no key, outage, retired model), that step falls back to the built-in rules. The reply carries `thinking.mode = "limited"` and the UI shows "Limited mode · built-in rules".
 
 ---
 
@@ -356,8 +378,14 @@ Notes:
 
 ## Frontend
 
-React UI with login, booking form, agent chat, flight selection, approval details,
-seat picker, multi-traveler mock checkout, persistent conversation history, and trips:
+React UI with a public landing page, booking form, agent chat, flight selection, approval details,
+seat picker, multi-traveler mock checkout, persistent conversation history, and trips.
+
+- **Login only when needed:** anyone can look around; the sign-in card opens when they search or chat, and the action continues after sign-in.
+- **SQ | EN switch:** the whole website switches language; the choice is remembered, and Albanian browsers start in Albanian. Messages the website writes itself (search form, quick replies) are sent with `reply_language`, so Pilot answers in the chosen language. Typed messages are answered in the language they were written in.
+- **Live status:** the chat shows what Pilot is doing ("Searching flights…") with a timer, using `/chat/stream`.
+- **"How Pilot thought":** a panel under each reply with the understood trip, plan, tools, safety checks, and per-call time and estimated cost.
+- **Memory:** the history drawer shows the learned usual departure airport, with a Forget button.
 
 ```bash
 # Terminal 1 — API
@@ -377,6 +405,9 @@ Copy `.env.example` to `.env` and adjust as needed. Important defaults for local
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
+| `ANTHROPIC_API_KEY` | empty | Needed only when a `*_USE_MOCK` flag is `false` |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Planning model |
+| `ANTHROPIC_FAST_MODEL` | `claude-haiku-5-5` | Understanding and reply wording (falls back to `ANTHROPIC_MODEL` if unavailable) |
 | `NLU_USE_MOCK` | `true` | Heuristic NLU (no Anthropic key); `false` = Claude NLU + conversational prompts |
 | `PLANNER_USE_MOCK` | `true` | Use built-in planner (no Anthropic key) |
 | `FLIGHT_API_USE_MOCK` | `true` | Use mock flight search results |
@@ -385,7 +416,7 @@ Copy `.env.example` to `.env` and adjust as needed. Important defaults for local
 | `TEST_DATABASE_URL` | required for tests | Separate disposable PostgreSQL database whose name contains `test` |
 | `AUTH_USERNAME` / `AUTH_PASSWORD` | required when auth is enabled | Shared pilot login; the stored password is hashed |
 | `RATE_LIMIT_ENABLED` | `true` | Per-IP and per-conversation limits |
-| `DEBUG` | `false` | Set `true` to expose cost debug in `/chat` responses |
+| `DEBUG` | `false` | Set `true` to expose the detailed cost debug payload in `/chat` responses (the `thinking` panel always shows per-call estimates) |
 
 See `.env.example` for the full list of guardrail, reliability, and budget settings.
 
@@ -419,7 +450,27 @@ curl -b pilot.cookies -X POST http://localhost:8000/chat \
   -d '{"message":"Find flights TIA to FRA on 2027-03-15"}'
 ```
 
-The response includes `conversation_id`, `trace_id`, agent message text, and `pending_approval` when a booking needs confirmation.
+The response includes `conversation_id`, `trace_id`, agent message text, `flight_options` when flights are listed, `trip`, `thinking`, and `pending_approval` when a booking needs confirmation.
+
+Same turn with live progress (Server-Sent Events), answered in Albanian:
+
+```bash
+curl -N -b pilot.cookies -X POST http://localhost:8000/chat/stream \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Find flights from TIA to FCO on 2027-03-15 one-way for 1 passenger(s).","reply_language":"sq"}'
+# event: status  data: {"stage": "received"}
+# event: status  data: {"stage": "searching"}
+# event: done    data: { ...same body as POST /chat... }
+```
+
+`reply_language` (`en` | `sq`) is optional; leave it out and Pilot answers in the language the message is written in.
+
+Read or forget the learned usual departure airport:
+
+```bash
+curl -b pilot.cookies http://localhost:8000/me/preferences
+curl -b pilot.cookies -X DELETE http://localhost:8000/me/preferences
+```
 
 Confirm a pending booking:
 
@@ -442,7 +493,7 @@ curl -b pilot.cookies -X POST http://localhost:8000/approvals/cancel \
 Set `TEST_DATABASE_URL` to a disposable PostgreSQL database whose name contains
 `test`; the suite truncates its tables before every test.
 
-Latest local verification on 2026-12-06: **747/747 tests passed**, all 22 eval
+Latest local verification on 2026-12-07: **796/796 tests passed**, all 22 eval
 cases passed, the strict 14-case regression gate passed, and the production
 TypeScript/Vite build completed successfully.
 
@@ -486,7 +537,7 @@ Outputs `reports/regression-report.json` and `reports/regression-report.md`.
 
 ```
 app/           FastAPI app, agent loop, workers, guardrails, tools
-frontend/      React UI — landing, booking coupon, seat picker, chat
+frontend/      React UI — bilingual landing, booking coupon, seat picker, chat
 evals/         Datasets, runners, metrics, regression gate, reports
 tests/         Unit and integration tests
 docs/          Architecture, decisions, guardrails, threat model

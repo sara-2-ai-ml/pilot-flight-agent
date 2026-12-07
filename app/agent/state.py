@@ -76,6 +76,7 @@ class AgentState(BaseModel):
     iteration_count: int = 0
     llm_call_count: int = 0
     token_usage: int = 0
+    llm_cost_usd: float = 0.0  # estimated Claude spend for this conversation
     step_retry_counts: dict[str, int] = Field(default_factory=dict)
     replan_count: int = 0
     pending_question: str | None = None
@@ -100,6 +101,22 @@ class AgentState(BaseModel):
         self.transcript.append(TranscriptEntry(role=role, text=text, flight_options=flight_options))
         if len(self.transcript) > MAX_TRANSCRIPT_ENTRIES:
             del self.transcript[: len(self.transcript) - MAX_TRANSCRIPT_ENTRIES]
+
+    def recent_conversation(self, limit: int = 6, *, max_chars: int = 220) -> str:
+        """The last few visible messages, for prompts ("" when there are none).
+
+        Lets Claude read a short answer like "toronto" as the answer to the question
+        it asked a moment ago. Flight lists are summarized, long texts shortened.
+        """
+        lines: list[str] = []
+        for entry in self.transcript[-limit:]:
+            text = " ".join(entry.text.split())
+            if entry.flight_options and not text:
+                text = "(showed a list of flights)"
+            if len(text) > max_chars:
+                text = text[: max_chars - 1].rstrip() + "…"
+            lines.append(f"{'Customer' if entry.role == 'user' else 'Pilot'}: {text}")
+        return "\n".join(lines)
 
 
 class ConversationSummary(BaseModel):
@@ -299,23 +316,13 @@ def new_conversation_id() -> str:
 def detect_language(message: str) -> Language:
     """Minimal language hint until intent understanding (Phase 2)."""
     lowered = message.lower()
-    albanian_hints = (
-        "fluturim",
-        "rezervo",
-        "nga",
-        "per",
-        "për",
-        "dëshiroj",
-        "desha",
-        "dua",
-        "muaji",
-        "tetor",
-        "nje",
-        "jam ne",
-        "dua te",
-        "vete",
-    )
-    if any(hint in lowered for hint in albanian_hints):
+    # Whole words only for the short hints: "nje" inside "Lushnje", or "per" inside
+    # "perfect", must not turn an English message into Albanian.
+    albanian_words = ("nga", "per", "për", "dua", "nje", "një", "vete", "jam ne", "dua te")
+    albanian_prefixes = ("fluturim", "rezervo", "dëshiroj", "desha", "muaji", "tetor")
+    if any(re.search(rf"\b{re.escape(word)}\b", lowered) for word in albanian_words) or any(
+        re.search(rf"\b{re.escape(prefix)}", lowered) for prefix in albanian_prefixes
+    ):
         return Language.SQ
     english_hints = ("flight", "book", "from", "want to", "i am in", "i'm in", "travel")
     if any(hint in lowered for hint in english_hints):

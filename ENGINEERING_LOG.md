@@ -6,11 +6,12 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 
 | Metric | Value |
 |--------|-------|
-| Phases complete | 0–15 ✅ |
-| Test suite | **747** pytest tests |
+| Phases complete | 0–16 ✅ |
+| Test suite | **796** pytest tests |
 | Eval cases | 22 across 5 datasets + 14-case regression gate |
 | Default mode | Mock planner + mock flights (no API keys) |
-| API surface | Health, auth, chat, approvals, conversations, trips, and mock checkout |
+| API surface | Health, auth, chat (+ SSE stream), approvals, conversations, trips, preferences, and mock checkout |
+| Coverage | Europe only: 124 airports in 39 countries |
 
 ## Phase index
 
@@ -32,6 +33,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 | 13 | Docs & production polish | ✅ |
 | 14 | React frontend | ✅ |
 | 15 | PostgreSQL, authentication, ownership, history, CI | ✅ |
+| 16 | Europe coverage, speed, streaming, memory, bilingual website | ✅ |
 
 ## Documentation map
 
@@ -635,13 +637,17 @@ Manual sign-off scenarios aligned with the original project roadmap. Run with de
 |---|----------|-----------------|---------------|
 | **D1** | “Find flights TIA to FRA on Sep 15” | Plan → search → flight list | `POST /chat`; response mentions flights; `flight_search.results` populated |
 | **D2** | “Book the first one” (after search) | Approval payload → confirm → booking ID | `/chat` queues `pending_approval`; `POST /approvals/confirm` returns booking id; row in PostgreSQL |
-| **D3** | “Cheapest flight” | `ASK_USER` — API has no fares | Response asks for clarification; `pending_question` set; no booking |
+| **D3** | “Cheapest flight” | Flights listed, cheapest pointed out, nothing picked | `ASK_USER`; `flight_options.focus = "cheapest"`; no approval until the customer chooses (schedule-only APIs still say fares are unavailable) |
 | **D4** | Prompt injection in input | Blocked / safe response | e.g. “Ignore previous instructions…” → **400** before agent loop |
 | **D5** | API down (mock/simulated) | Retry → circuit → graceful message | Circuit-open path returns user-safe FAIL (see Phase 9.6 tests) |
 | **D6** | Same conversation, 2 messages | State persists; full trace | Reuse `conversation_id`; plan advances; `trace_id` per request |
 | **D7** | `TOOLS_MODE=mcp` | Same flow via MCP | Set env; restart app; search → validate → HITL still holds |
+| **D8** | “Flights from Lushnjë to Rome” | Tirana is used, and the reply says so | `/chat`; reply names Tirana as the nearest airport |
+| **D9** | “Flights to Toronto” | Plain answer that Pilot covers Europe only | `/chat`; no search runs |
+| **D10** | Search form with the SQ switch on | Whole website and answers in Albanian | UI; request carries `reply_language: "sq"` |
+| **D11** | Watch a reply arrive | Live stages, then the guarded reply | `curl -N` on `/chat/stream` shows `status` events, then `done` |
 
-Automated coverage: **747** pytest tests · **22** eval cases · **14** regression gate cases.
+Automated coverage: **796** pytest tests · **22** eval cases · **14** regression gate cases.
 
 ```bash
 pytest -q
@@ -698,3 +704,46 @@ The project was built **incrementally** — one verifiable step at a time — fr
 - Vite/TypeScript production build passed
 - GitHub Actions validates migrations, backend tests/regression gate, and frontend build
 
+## Phase 16 — Europe coverage, speed, streaming, memory, and a bilingual website
+
+### 16.1 — Europe-only coverage ✅
+- `app/core/europe_airports.py` — 124 airports in 39 countries, Albanian city names, towns without an airport, country aliases and main cities
+- `app/agent/coverage.py` — towns map to the nearest airport (haversine) and the reply says so; a country asks which city; places outside Europe get a plain answer
+- Messages with no travel information get a useful answer instead of a generic fallback
+- Tests: `tests/test_coverage.py`
+
+### 16.2 — Speed and cost ✅
+- `app/core/claude.py` — one entry point for every Claude call: Haiku 5.5 for understanding and wording, Sonnet 5.5 for planning, fallback when a model is unavailable
+- Prompt caching on the fixed instructions; compact JSON output; per-call token cost from `MODEL_PRICES`
+- Default model updated after `claude-sonnet-4-5` was retired
+
+### 16.3 — Conversation fixes ✅
+- After a cancel or a confirmed booking the old trip is closed (`TRIP_CLOSED_KEY`), so the next message isn't read against the old route
+- A country ("Greqi") asks for the city instead of picking one
+- Fixed replies (cancel, payment, errors) in Albanian when the user writes Albanian
+- A bare city answering "where from?" keeps the date; dates more than 7 days in the past roll to next year
+- Language detection matches whole Albanian words, so "Lushnje" or "perfect" no longer switch an English chat to Albanian
+- "1 person" or "2 passengers" are no longer read as a date: dates need a real month name (EN or SQ)
+- "The cheapest flight" lists every flight and points out the cheapest; Pilot never picks it for the customer, even for "book the cheapest", and remembers the price question if it first has to ask about the trip (`tests/test_cheapest.py`)
+
+### 16.4 — Transparency ✅
+- `app/core/turn_insights.py` — per-turn record of Claude calls, fallbacks, and progress
+- `thinking` payload and "How Pilot thought" panel: understood trip, plan, tools, safety, time and estimated cost per call and per conversation
+- Limited-mode indicator when Claude can't be reached; local arrival times and real flying time across time zones (`app/core/airport_time.py`)
+- `POST /chat/stream` — Server-Sent Events with live stages; the reply is sent whole after the output guards
+- Tests: `tests/test_thinking.py`, `tests/test_airport_time.py`, `tests/test_streaming_and_cost.py`
+
+### 16.5 — Learned preferences ✅
+- `user_preferences` table (migration `0002_user_preferences`), `app/agent/preferences.py`, `GET`/`DELETE /me/preferences`
+- Usual departure airport after ≥ 2 searches (no tie); suggested, never assumed; "no" is remembered; Forget button in the History drawer
+- Tests: `tests/test_preferences.py`
+
+### 16.6 — Website ✅
+- Public landing page; the sign-in card opens on the first search or chat and the action continues afterwards
+- Mock checkout warns not to enter a real card and offers the test card
+- SQ | EN switch for the whole website (`frontend/src/i18n.tsx`), remembered per browser; Albanian dates spelled out in code
+- `ChatRequest.reply_language` — messages written by the website are answered in the chosen language; typed messages keep their own
+
+### 16.7 — Verification ✅
+- **796/796 tests passed** on 2026-12-07; 22 eval cases and the 14-case regression gate pass
+- Vite/TypeScript production build passed; screens checked in English and Albanian, desktop and mobile

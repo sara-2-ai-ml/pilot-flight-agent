@@ -82,8 +82,19 @@ def test_future_date_is_accepted(raw: str, fixed_today: date) -> None:
     assert slots.needs_clarification is False
 
 
-def test_yearless_past_month_is_not_rolled_into_next_year(fixed_today: date) -> None:
+def test_yearless_month_long_gone_means_next_year(fixed_today: date) -> None:
+    # Said in September, "March 4" can only mean next March.
     state = _state("March 4")
+    state.flight_search.origin = "TIA"
+    state.flight_search.destination = "BER"
+
+    slots = extract_travel_slots(state, settings=Settings(nlu_use_mock=True))
+
+    assert slots.travel_date == "2027-03-04"
+
+
+def test_yearless_date_a_few_days_ago_still_asks(fixed_today: date) -> None:
+    state = _state("September 12")
     state.flight_search.origin = "TIA"
     state.flight_search.destination = "BER"
 

@@ -1,10 +1,17 @@
-"""Chat endpoint — POST /chat."""
+"""Chat endpoints — POST /chat, and POST /chat/stream (same turn, with live status)."""
 
+import contextvars
+import json
+import queue
+import threading
 import time
+from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from app.agent.loop import run_chat
+from app.agent.preferences import get_preference_store
 from app.api.auth import current_user
 from app.api.history_recording import record_exchange
 from app.api.ownership import authorize_conversation, claim_conversation
@@ -29,6 +36,114 @@ def chat(
     http_request: Request,
     user: AuthUser = Depends(current_user),
 ) -> ChatResponse:
+    trace_id, settings, user_message = _accept_message(request, http_request, user)
+    started_at = time.perf_counter()
+    with collect_turn_insights() as insights:
+        state, message = run_chat(
+            user_message=user_message,
+            trace_id=trace_id,
+            conversation_id=request.conversation_id,
+            settings=settings,
+            home_airport=_home_airport(user),
+            reply_language=request.reply_language,
+        )
+    return _build_response(
+        state,
+        message,
+        insights,
+        user=user,
+        user_message=user_message,
+        trace_id=trace_id,
+        settings=settings,
+        latency_ms=int((time.perf_counter() - started_at) * 1000),
+    )
+
+
+@router.post("/chat/stream")
+def chat_stream(
+    request: ChatRequest,
+    http_request: Request,
+    user: AuthUser = Depends(current_user),
+) -> StreamingResponse:
+    """The same turn as POST /chat, as Server-Sent Events.
+
+    While Pilot works it sends ``status`` events ("understanding", "planning",
+    "searching", "phrasing") so the UI can show what's happening; then one ``done``
+    event with the exact ChatResponse body. The reply is sent whole, after the output
+    guardrails have checked it — streaming raw model tokens would skip those checks.
+    """
+    trace_id, settings, user_message = _accept_message(request, http_request, user)
+    events: queue.Queue[tuple[str, object] | None] = queue.Queue()
+
+    def work() -> None:
+        started_at = time.perf_counter()
+        try:
+            with collect_turn_insights(progress=lambda stage: events.put(("status", {"stage": stage}))) as insights:
+                state, message = run_chat(
+                    user_message=user_message,
+                    trace_id=trace_id,
+                    conversation_id=request.conversation_id,
+                    settings=settings,
+                    home_airport=_home_airport(user),
+                    reply_language=request.reply_language,
+                )
+            response = _build_response(
+                state,
+                message,
+                insights,
+                user=user,
+                user_message=user_message,
+                trace_id=trace_id,
+                settings=settings,
+                latency_ms=int((time.perf_counter() - started_at) * 1000),
+            )
+            events.put(("done", response.model_dump(mode="json", exclude_none=True)))
+        except Exception:  # noqa: BLE001 - reported to the client as one error event
+            logger.exception("chat_stream_failed", extra=log_extra(trace_id=trace_id, event="chat_stream_failed"))
+            events.put(("error", {"detail": "Something went wrong. Please try again.", "trace_id": trace_id}))
+        finally:
+            events.put(None)
+
+    # Run the turn on its own thread, keeping this request's context (trace id, settings).
+    threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True).start()
+
+    def stream() -> Iterator[str]:
+        yield _sse("status", {"stage": "received"})
+        while (event := events.get()) is not None:
+            yield _sse(*event)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _home_airport(user: AuthUser) -> str | None:
+    """The user's usual departure airport, if Pilot has learned one (never fatal)."""
+    try:
+        return get_preference_store().get(user.id).home_airport
+    except Exception:  # noqa: BLE001 - preferences are a nicety, never block a reply
+        logger.warning("preferences_unavailable", extra=log_extra(event="preferences_unavailable"))
+        return None
+
+
+def _learn_from_turn(user: AuthUser, state, flight_options: dict[str, object] | None) -> None:
+    """Each search shown to the user counts towards their usual departure airport."""
+    if not flight_options:
+        return
+    try:
+        get_preference_store().record_search(user.id, origin=str(flight_options.get("origin") or "") or None)
+    except Exception:  # noqa: BLE001
+        logger.warning("preferences_not_saved", extra=log_extra(event="preferences_not_saved"))
+
+
+def _sse(event: str, data: object) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _accept_message(request: ChatRequest, http_request: Request, user: AuthUser) -> tuple[str, object, str]:
+    """Ownership and inbound guardrails, before any agent work starts."""
     trace_id = get_trace_id() or generate_trace_id()
     settings = http_request.app.state.settings
     authorize_conversation(http_request, user, request.conversation_id, allow_new=True)
@@ -40,16 +155,21 @@ def chat(
         )
     except InputGuardError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return trace_id, settings, user_message
 
-    started_at = time.perf_counter()
-    with collect_turn_insights() as insights:
-        state, message = run_chat(
-            user_message=user_message,
-            trace_id=trace_id,
-            conversation_id=request.conversation_id,
-            settings=settings,
-        )
-    latency_ms = int((time.perf_counter() - started_at) * 1000)
+
+def _build_response(
+    state,
+    message: str,
+    insights: TurnInsights,
+    *,
+    user: AuthUser,
+    user_message: str,
+    trace_id: str,
+    settings,
+    latency_ms: int,
+) -> ChatResponse:
+    """Claim, log, guard, record history and build the reply (shared by both endpoints)."""
     claim_conversation(user, state.conversation_id)
 
     metrics = session_metrics(state)
@@ -64,6 +184,7 @@ def chat(
             tool_call_count=metrics.tool_call_count,
             llm_call_count=cost.llm_call_count,
             token_usage=cost.token_usage,
+            turn_cost_usd=insights.cost_usd,
         ),
     )
 
@@ -73,6 +194,7 @@ def chat(
 
     reply = run_outbound_guards(message, settings=settings)
     flight_options = _flight_options_payload(state)
+    _learn_from_turn(user, state, flight_options)
     record_exchange(
         state.conversation_id,
         user_text=user_message,
@@ -86,6 +208,7 @@ def chat(
         message=reply,
         pending_approval=getattr(state, "pending_approval", None),
         flight_options=flight_options,
+        trip=current_trip(state),
         thinking=build_thinking_payload(
             state,
             insights,
@@ -96,6 +219,20 @@ def chat(
         ),
         debug=debug,
     )
+
+
+def current_trip(state) -> dict[str, object] | None:
+    """The trip the flights on screen belong to (None once it's closed or replaced)."""
+    search = getattr(state, "flight_search", None)
+    if search is None or not search.results or not (search.origin and search.destination):
+        return None
+    return {
+        "origin": search.origin,
+        "destination": search.destination,
+        "date": search.date,
+        "return_date": search.return_date,
+        "passengers": search.passengers,
+    }
 
 
 def build_thinking_payload(
@@ -152,6 +289,20 @@ def build_thinking_payload(
             "reply_redacted": reply_redacted,
         },
         "latency_ms": latency_ms,
+        "calls": [
+            {
+                "step": call.step,
+                "ms": call.ms,
+                "model": call.model,
+                "input_tokens": call.input_tokens + call.cache_read_tokens + call.cache_write_tokens,
+                "cached_tokens": call.cache_read_tokens,
+                "output_tokens": call.output_tokens,
+                "cost_usd": call.cost_usd,
+            }
+            for call in insights.calls
+        ],
+        "cost_usd": insights.cost_usd,
+        "conversation_cost_usd": round(getattr(state, "llm_cost_usd", 0.0) or 0.0, 6),
     }
 
 
@@ -172,4 +323,8 @@ def _flight_options_payload(state) -> dict[str, object] | None:
         "passengers": search.passengers,
         "outbound": [option.model_dump() for option in search.results],
         "return": [option.model_dump() for option in search.return_results],
+        # The flight card speaks the customer's language too.
+        "language": getattr(getattr(state, "language", None), "value", None),
+        # "cheapest" when the customer asked about price: the card points it out (never picks it).
+        "focus": user_context.get("results_focus"),
     }

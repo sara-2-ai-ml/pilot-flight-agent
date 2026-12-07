@@ -108,21 +108,83 @@ export async function completeMockCheckout(
   return response.json() as Promise<MockCheckoutResponse>;
 }
 
+/** The language to answer in; sent only for messages the website wrote itself. */
+export type ReplyLanguage = "en" | "sq";
+
 export async function postChat(
   message: string,
   conversationId?: string | null,
+  replyLanguage?: ReplyLanguage,
 ): Promise<ChatResponse> {
   const response = await apiFetch("/chat", {
     method: "POST",
     body: JSON.stringify({
       message,
       conversation_id: conversationId ?? undefined,
+      reply_language: replyLanguage,
     }),
   });
   if (!response.ok) {
     throw new Error(await parseError(response));
   }
   return response.json() as Promise<ChatResponse>;
+}
+
+/** What Pilot is doing while a reply is on its way (from POST /chat/stream). */
+export type AgentStage = "received" | "understanding" | "planning" | "searching" | "phrasing";
+
+/**
+ * Same as postChat, but reports live progress through `onStage` while Pilot works.
+ * The final body is identical to POST /chat. Falls back to postChat when the server
+ * has no streaming endpoint (older backend) — never after the request was accepted.
+ */
+export async function postChatStream(
+  message: string,
+  conversationId: string | null | undefined,
+  onStage: (stage: AgentStage) => void,
+  replyLanguage?: ReplyLanguage,
+): Promise<ChatResponse> {
+  const response = await apiFetch("/chat/stream", {
+    method: "POST",
+    headers: { Accept: "text/event-stream" },
+    body: JSON.stringify({ message, conversation_id: conversationId ?? undefined, reply_language: replyLanguage }),
+  });
+  if (response.status === 404 || response.status === 405) {
+    return postChat(message, conversationId, replyLanguage);
+  }
+  if (!response.ok) {
+    throw new Error(await parseError(response));
+  }
+  if (!response.body) {
+    throw new Error("The reply could not be read. Please try again.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf("\n\n");
+      let event = "message";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event: ")) event = line.slice(7).trim();
+        else if (line.startsWith("data: ")) data += line.slice(6);
+      }
+      if (!data) continue;
+      const payload = JSON.parse(data) as Record<string, unknown>;
+      if (event === "status") onStage(payload.stage as AgentStage);
+      else if (event === "done") return payload as unknown as ChatResponse;
+      else if (event === "error") throw new Error(String(payload.detail ?? "Something went wrong."));
+    }
+    if (done) break;
+  }
+  throw new Error("The reply was interrupted. Please try again.");
 }
 
 export async function confirmApproval(conversationId: string): Promise<ApprovalResponse> {
@@ -229,4 +291,22 @@ export async function cancelTrip(bookingId: string): Promise<{ trip: TripListIte
   const response = await apiFetch(`/trips/${encodeURIComponent(bookingId)}/cancel`, { method: "POST" });
   if (!response.ok) throw new Error(await parseError(response));
   return response.json() as Promise<{ trip: TripListItem; message: string }>;
+}
+
+/** What Pilot has learned about this user (their usual departure airport). */
+export type UserPreferences = {
+  home_airport: string | null;
+  home_airport_city: string | null;
+  searches: number;
+};
+
+export async function getPreferences(): Promise<UserPreferences> {
+  const response = await apiFetch("/me/preferences");
+  if (!response.ok) throw new Error(await parseError(response));
+  return response.json() as Promise<UserPreferences>;
+}
+
+export async function forgetPreferences(): Promise<void> {
+  const response = await apiFetch("/me/preferences", { method: "DELETE" });
+  if (!response.ok) throw new Error(await parseError(response));
 }

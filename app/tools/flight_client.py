@@ -8,6 +8,7 @@ from typing import Protocol
 
 from app.core import clock
 from app.core.airport_time import local_arrival
+from app.core.europe_airports import EUROPE_AIRPORTS
 from app.config import FlightApiProvider, Settings, get_settings
 from app.models.flight import FlightOption, FlightStatusInfo
 
@@ -50,11 +51,18 @@ _MOCK_DEPARTURE_SLOTS = ((6, 30), (12, 15), (18, 0))
 _DEFAULT_BLOCK_MINUTES = 135
 
 
+def _coords(code: str) -> tuple[float, float] | None:
+    if code in _MOCK_AIRPORT_COORDS:  # original demo values keep fares stable
+        return _MOCK_AIRPORT_COORDS[code]
+    found = EUROPE_AIRPORTS.get(code)
+    return (found.lat, found.lon) if found else None
+
+
 def _mock_block_minutes(origin: str, destination: str) -> int:
     """Gate-to-gate time from great-circle distance (cruise ~800 km/h + 30 min taxi/climb)."""
     if {origin, destination} == {"TIA", "FRA"}:
         return _DEFAULT_BLOCK_MINUTES
-    start, end = _MOCK_AIRPORT_COORDS.get(origin), _MOCK_AIRPORT_COORDS.get(destination)
+    start, end = _coords(origin), _coords(destination)
     if start is None or end is None:
         return _DEFAULT_BLOCK_MINUTES
     lat1, lon1, lat2, lon2 = map(math.radians, (*start, *end))

@@ -75,7 +75,13 @@ _LOCAL_FORMATS = ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S")
 
 @lru_cache(maxsize=64)
 def airport_zone(code: str | None) -> ZoneInfo | None:
-    name = AIRPORT_TIMEZONES.get((code or "").upper())
+    upper = (code or "").upper()
+    name = AIRPORT_TIMEZONES.get(upper)
+    if not name:
+        from app.core.europe_airports import EUROPE_AIRPORTS  # every covered airport has a zone
+
+        found = EUROPE_AIRPORTS.get(upper)
+        name = found.tz if found else None
     if not name:
         return None
     try:
