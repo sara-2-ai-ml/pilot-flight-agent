@@ -12,7 +12,22 @@ os.environ["AUTH_ENABLED"] = "false"
 # does not contain "test" (a typo must never wipe the live demo).
 import re as _re
 
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "").strip()
+def _test_database_url() -> str:
+    """TEST_DATABASE_URL from the environment, or else from the project's .env file."""
+    value = os.environ.get("TEST_DATABASE_URL", "").strip()
+    if value:
+        return value
+    from pathlib import Path
+
+    from dotenv import dotenv_values
+
+    env_file = Path(__file__).resolve().parents[1] / ".env"
+    if env_file.is_file():
+        return (dotenv_values(env_file).get("TEST_DATABASE_URL") or "").strip()
+    return ""
+
+
+TEST_DATABASE_URL = _test_database_url()
 if not TEST_DATABASE_URL:
     raise SystemExit(
         "Set TEST_DATABASE_URL to an empty PostgreSQL database for tests, e.g.\n"
@@ -78,7 +93,7 @@ def clean_database() -> None:
     database = get_settings().database
     configure_state_store(database)
     with get_engine(database).begin() as connection:
-        connection.execute(text("TRUNCATE conversation_states, users, auth_sessions, bookings, booking_audit, user_preferences"))
+        connection.execute(text("TRUNCATE conversation_states, users, auth_sessions, bookings, booking_audit, user_preferences, llm_daily_spend"))
     yield
 
 

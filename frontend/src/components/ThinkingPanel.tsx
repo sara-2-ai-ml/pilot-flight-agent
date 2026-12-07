@@ -171,7 +171,15 @@ export function ThinkingPanel({ thinking }: { thinking: Thinking }) {
 
       {open && (
         <div className="thinking__body" id={panelId}>
-          {thinking.mode === "limited" && (
+          {thinking.mode === "limited" && thinking.limited_reason === "daily_budget" && (
+            <p className="thinking__limited">
+              {tr(
+                "Today's Claude budget for this demo is used up, so Pilot answered with its built-in rules. Search and booking still work; Claude is back tomorrow.",
+                "Buxheti i sotëm i Claude për këtë demo u mbarua, ndaj Pilot u përgjigj me rregullat e veta. Kërkimi dhe rezervimi funksionojnë; Claude kthehet nesër.",
+              )}
+            </p>
+          )}
+          {thinking.mode === "limited" && thinking.limited_reason !== "daily_budget" && (
             <p className="thinking__limited">
               {tr(
                 `Claude couldn't be reached for ${joinWords(thinking.fallbacks.map((f) => label(FALLBACK_LABELS, f) ?? f))}, so Pilot used its built-in rules there. Search and booking still work.`,

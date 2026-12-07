@@ -58,8 +58,11 @@ def current_user(request: Request) -> AuthUser:
 
 
 def _client_key(request: Request, username: str) -> str:
-    host = request.client.host if request.client else "unknown"
-    return f"{host}|{username.strip().lower()}"
+    # Same client IP as the rate limiter: behind a proxy (Vercel), the socket address is
+    # the proxy's, which would lock every visitor out together after a few bad passwords.
+    from app.core.middleware import client_ip_from_request
+
+    return f"{client_ip_from_request(request)}|{username.strip().lower()}"
 
 
 @router.post("/login", response_model=MeResponse)

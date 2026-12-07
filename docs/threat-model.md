@@ -9,7 +9,7 @@ For guard implementation detail, see [guardrails.md](guardrails.md). For design 
 | In scope | Out of scope (pilot) |
 |----------|----------------------|
 | Cookie-authenticated chat (incl. SSE stream), history, approval, checkout, trip, and preference APIs | OAuth / external identity provider |
-| Public website (landing page; sign-in opens on the first protected action) | Global LLM spend cap (planned before a public deploy) |
+| Public website (landing page; sign-in opens on the first protected action) | Production WAF / bot management |
 | Agent loop, workers, tool adapters | Multi-tenant isolation |
 | PostgreSQL stores for users, sessions, conversations, bookings, and audit | Production WAF / CDN |
 | Mock and live flight/LLM integrations | Formal penetration test |
@@ -140,7 +140,7 @@ Severity: **Critical** · **High** · **Medium** · **Low**
 | **Scenario** | Flood `/chat` or exhaust LLM/tool budget on long conversations. |
 | **Mitigation** | Per-IP rate limit (`RateLimitMiddleware`); per-conversation rate limit; max message length; agent budgets (`MAX_ITERATIONS`, `MAX_LLM_CALLS`, `MAX_TOOL_CALLS`, `MAX_TOKENS`, `MAX_LATENCY_SECONDS`); circuit breaker on external calls. |
 | **Verification** | `tests/test_security.py` (IP and conversation limits); budget tests |
-| **Residual** | In-memory rate limit buckets reset on process restart; not distributed-safe. Agent budgets cap one conversation, but there is no global daily spend cap yet, so many conversations can still run up LLM cost on a public demo. |
+| **Residual** | In-memory rate limit buckets reset on process restart; not distributed-safe. Agent budgets cap one conversation and `DAILY_LLM_BUDGET_USD` caps Claude spend per day across all instances (soft limit; fails open if the ledger is unreadable). |
 
 ### T7 — Input abuse (empty, oversized, control characters)
 
@@ -264,7 +264,7 @@ flowchart TD
 | Pattern-based output/PII filters | Medium | Cannot guarantee zero leakage for all formats. |
 | Single application deployment | Medium | PostgreSQL is durable, but multi-instance coordination is not yet implemented. |
 | Live LLM planner | Low–Medium | Opt-in; increases prompt-injection surface vs mock planner. |
-| No global daily LLM spend cap | Medium | Per-conversation budgets exist; a daily cap is needed before exposing a live key publicly. |
+| Soft daily LLM cap | Low | In-flight calls can exceed `DAILY_LLM_BUDGET_USD` slightly; the cap fails open if PostgreSQL can't be read. |
 | Hand-maintained model prices | Low | Cost shown in the `thinking` panel is an estimate from `MODEL_PRICES`; it drifts if prices change. |
 
 ## Verification matrix
@@ -291,7 +291,7 @@ pytest tests/test_eval_regression.py -q
 If moving beyond demo scope:
 
 1. Replace the demo account with an external identity provider and scoped roles.
-2. Add a global daily LLM spend cap that switches Pilot to built-in rules when reached.
+2. Add per-user LLM quotas on top of the daily cap.
 3. Sign approval payloads or use one-time confirm tokens.
 4. Add retention/TTL policy and Redis-backed ephemeral controls for multi-host deployment.
 5. Deploy WAF / bot management in front of `/chat` and `/chat/stream`.

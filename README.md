@@ -15,6 +15,7 @@ The agent accepts English or Albanian chat messages, builds a structured plan, e
 - Live progress over Server-Sent Events (`/chat/stream`): "Understanding… Searching flights…", while the final reply still passes the output guardrails whole
 - "How Pilot thought" panel: what was understood, the plan, tools called, safety checks, and per-call time and estimated cost
 - Limited mode: if Claude can't be reached, built-in rules take over and the UI says so
+- Daily Claude budget (`DAILY_LLM_BUDGET_USD`): spend is tracked per UTC day in PostgreSQL across all instances; once reached, built-in rules answer until the next day
 - Mock flight API and mock planner for local development (no API keys required)
 - Human-in-the-loop booking approval before PostgreSQL writes
 - HttpOnly-cookie login, per-user conversation ownership, and persistent chat/trip history
@@ -376,6 +377,32 @@ Notes:
 - Override settings via environment variables in `docker-compose.yml` or a local `.env` file (e.g. `TOOLS_MODE=mcp`).
 - For MCP mode in Docker, `MCP_PYTHON_EXECUTABLE=/usr/local/bin/python` is set in the image.
 
+## Deploy to Vercel
+
+Pilot runs as two Vercel projects from the same GitHub repository, plus a Neon PostgreSQL database:
+
+| Project | Root Directory | Framework preset | What it serves |
+|---------|----------------|------------------|----------------|
+| `pilot-flight-agent-api` | `./` (repo root) | FastAPI | The API (`app/main.py`), one Vercel Function; settings in `vercel.json` |
+| `pilot-flight-agent` | `frontend` | Vite | The website; `frontend/vercel.json` rewrites `/api/*` to the API project |
+
+The browser only ever talks to the website's domain, and Vercel forwards `/api/*` to the API. The login cookie therefore stays first-party, and no CORS setup is needed.
+
+1. **API project:** Vercel → Add New → Project → import the repo; keep Root Directory `./`; framework FastAPI; name it `pilot-flight-agent-api`.
+2. **Database:** in the API project, open Storage → create a Neon Postgres database and connect it. `DATABASE_URL` is added automatically. Tables are created by the migrations on the first request.
+3. **API environment variables:**
+
+   | Variable | Value |
+   |----------|-------|
+   | `AUTH_USERNAME` / `AUTH_PASSWORD` | the demo login |
+   | `AUTH_COOKIE_SECURE` | `true` |
+   | `ANTHROPIC_API_KEY` | your key |
+   | `NLU_USE_MOCK` / `PLANNER_USE_MOCK` | `false` |
+   | `DAILY_LLM_BUDGET_USD` | e.g. `1` |
+
+   Then redeploy, and check `https://pilot-flight-agent-api.vercel.app/health`.
+4. **Website project:** import the same repo again; Root Directory `frontend`; framework Vite; name it `pilot-flight-agent`. If Vercel gives the API project a different domain, change the `destination` in `frontend/vercel.json`.
+
 ## Frontend
 
 React UI with a public landing page, booking form, agent chat, flight selection, approval details,
@@ -416,6 +443,7 @@ Copy `.env.example` to `.env` and adjust as needed. Important defaults for local
 | `TEST_DATABASE_URL` | required for tests | Separate disposable PostgreSQL database whose name contains `test` |
 | `AUTH_USERNAME` / `AUTH_PASSWORD` | required when auth is enabled | Shared pilot login; the stored password is hashed |
 | `RATE_LIMIT_ENABLED` | `true` | Per-IP and per-conversation limits |
+| `DAILY_LLM_BUDGET_USD` | `0` (no cap) | Daily Claude budget in USD; when reached, Pilot uses built-in rules until the next UTC day |
 | `DEBUG` | `false` | Set `true` to expose the detailed cost debug payload in `/chat` responses (the `thinking` panel always shows per-call estimates) |
 
 See `.env.example` for the full list of guardrail, reliability, and budget settings.
@@ -493,7 +521,7 @@ curl -b pilot.cookies -X POST http://localhost:8000/approvals/cancel \
 Set `TEST_DATABASE_URL` to a disposable PostgreSQL database whose name contains
 `test`; the suite truncates its tables before every test.
 
-Latest local verification on 2026-12-07: **796/796 tests passed**, all 22 eval
+Latest local verification on 2026-12-07: **800/800 tests passed**, all 22 eval
 cases passed, the strict 14-case regression gate passed, and the production
 TypeScript/Vite build completed successfully.
 

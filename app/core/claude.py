@@ -17,9 +17,14 @@ from typing import Any
 import anthropic
 
 from app.config import Settings
-from app.core.turn_insights import ClaudeCall, note_claude_call, note_progress
+from app.core.spend import budget_reached, record_spend
+from app.core.turn_insights import ClaudeCall, note_budget_reached, note_claude_call, note_progress
 
 _unavailable_models: set[str] = set()
+
+
+class DailyBudgetReached(Exception):
+    """Today's Claude budget (DAILY_LLM_BUDGET_USD) is used up: use the built-in rules."""
 
 # USD per million tokens: (input, output, 5-minute cache write, cache read).
 # From https://platform.claude.com/docs/en/about-claude/pricing (Dec 2026); prompts here
@@ -49,7 +54,7 @@ def call_cost_usd(model: str | None, *, input_tokens: int, output_tokens: int, c
     return round(total / 1_000_000, 6)
 
 
-def _record(component: str, model: str, response: Any, started: float) -> None:
+def _record(component: str, model: str, response: Any, started: float) -> float | None:
     usage = getattr(response, "usage", None)
 
     def tokens(name: str) -> int:
@@ -58,6 +63,13 @@ def _record(component: str, model: str, response: Any, started: float) -> None:
 
     input_tokens, output_tokens = tokens("input_tokens"), tokens("output_tokens")
     cache_write, cache_read = tokens("cache_creation_input_tokens"), tokens("cache_read_input_tokens")
+    cost = call_cost_usd(
+        model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_write=cache_write,
+        cache_read=cache_read,
+    )
     note_claude_call(
         ClaudeCall(
             step=component,
@@ -67,15 +79,10 @@ def _record(component: str, model: str, response: Any, started: float) -> None:
             output_tokens=output_tokens,
             cache_read_tokens=cache_read,
             cache_write_tokens=cache_write,
-            cost_usd=call_cost_usd(
-                model,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                cache_write=cache_write,
-                cache_read=cache_read,
-            ),
+            cost_usd=cost,
         )
     )
+    return cost
 
 
 def model_for(settings: Settings, *, fast: bool) -> str:
@@ -95,7 +102,14 @@ def create_message(
     max_tokens: int,
     fast: bool,
 ) -> Any:
-    """``client.messages.create`` with the right model, a cached system prompt and timing."""
+    """``client.messages.create`` with the right model, a cached system prompt and timing.
+
+    Raises ``DailyBudgetReached`` (before calling Claude) once today's spend has reached
+    ``DAILY_LLM_BUDGET_USD``; callers fall back to the built-in rules.
+    """
+    if budget_reached(settings):
+        note_budget_reached()
+        raise DailyBudgetReached("Today's Claude budget for this demo is used up.")
     model = model_for(settings, fast=fast)
     note_progress(component)
     started = time.perf_counter()
@@ -125,5 +139,5 @@ def create_message(
     except Exception:
         _record(component, model, None, started)
         raise
-    _record(component, model, response, started)
+    record_spend(settings, _record(component, model, response, started))
     return response

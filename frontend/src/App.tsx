@@ -84,6 +84,7 @@ export default function App() {
   const [travelerNames, setTravelerNames] = useState<string[]>([]);
   // Whether the last reply came from Claude or from the built-in rules (limited mode).
   const [agentMode, setAgentMode] = useState<ThinkingMode | null>(null);
+  const [dailyBudgetUsed, setDailyBudgetUsed] = useState(false);
   // Live progress while a reply is on its way ("Searching flights…").
   const [agentStage, setAgentStage] = useState<AgentStage | null>(null);
   // The landing page is public; signing in is asked for only when the visitor
@@ -316,7 +317,10 @@ export default function App() {
           ...(response.thinking ? { thinking: response.thinking } : {}),
           ...(response.trip === null ? { tripClosed: true } : {}),
         });
-        if (response.thinking) setAgentMode(response.thinking.mode);
+        if (response.thinking) {
+          setAgentMode(response.thinking.mode);
+          setDailyBudgetUsed(response.thinking.limited_reason === "daily_budget");
+        }
         if (response.pending_approval) {
           setPendingApproval(response.pending_approval);
           const route = response.pending_approval.route;
@@ -491,6 +495,7 @@ export default function App() {
           showSeatAction={!!pendingApproval}
           onOpenHistory={() => setHistoryOpen(true)}
           limited={agentMode === "limited"}
+          dailyBudgetUsed={dailyBudgetUsed}
           stage={agentStage}
         />
       )}

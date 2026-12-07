@@ -140,6 +140,11 @@ class Settings(BaseSettings):
     circuit_breaker_window_seconds: float = Field(default=60.0, gt=0)
     circuit_breaker_open_seconds: float = Field(default=30.0, gt=0)
 
+    # Daily Claude spend cap for a public demo, in USD (0 = no cap). Shared by every
+    # instance through PostgreSQL; once reached, Pilot answers with its built-in rules
+    # until the next UTC day.
+    daily_llm_budget_usd: float = Field(default=0.0, ge=0)
+
     # Agent budget (Phase 1+)
     max_iterations: int = Field(default=8, ge=1)
     max_llm_calls: int = Field(default=6, ge=0)

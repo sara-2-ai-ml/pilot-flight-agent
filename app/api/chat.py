@@ -267,6 +267,9 @@ def build_thinking_payload(
     return {
         "mode": mode,
         "fallbacks": list(insights.fallbacks),
+        # Why Pilot is limited, when it is: "daily_budget" means the demo's Claude budget
+        # for today is used up (not an outage).
+        **({"limited_reason": "daily_budget"} if mode == "limited" and insights.budget_reached else {}),
         "understood": {
             "source": insights.understanding_source,
             "intent": insights.intent,

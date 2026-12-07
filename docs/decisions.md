@@ -368,6 +368,25 @@ Status key: **Accepted** — implemented and current.
 
 ---
 
+## ADR-021 — Daily Claude budget shared through PostgreSQL
+
+**Status:** Accepted
+
+**Context:** The public demo runs on serverless functions with a real Anthropic key. Per-conversation agent budgets don't stop many conversations from adding up, and in-memory counters aren't shared between function instances.
+
+**Decision:** Every Claude call adds its estimated cost to today's row in `llm_daily_spend` (an atomic upsert). Before each call, `create_message()` compares today's total with `DAILY_LLM_BUDGET_USD`; once it is reached, no call is made, the built-in rules answer, and the reply says why (`limited_reason: "daily_budget"`). `0` disables the cap for local work.
+
+**Consequences:**
+
+- Demo cost is bounded per day, whatever the traffic
+- One small read per Claude call
+- Soft limit: calls already in flight can go a few cents over
+- If the ledger can't be read, Claude stays available (fail open), so a database hiccup doesn't take the demo down
+
+**References:** `app/core/spend.py`, `app/core/claude.py`, `migrations/versions/0003_llm_daily_spend.py`, `tests/test_spend_cap.py`
+
+---
+
 ## Deferred / out of scope (pilot)
 
 | Topic | Rationale |
@@ -377,7 +396,6 @@ Status key: **Accepted** — implemented and current.
 | Autonomous WRITE after risk scoring | Explicit HITL chosen for trust and auditability (ADR-005) |
 | Multi-agent planner swarm | Single planner + workers meets scope and eval stability |
 | Coverage outside Europe | Kept to one curated region until the airport table and fares are extended (ADR-014) |
-| Daily spend cap for a public demo | Agent budgets limit one conversation; a global daily cap is still to do before a public deploy |
 
 ---
 

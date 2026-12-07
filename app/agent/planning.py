@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from app.agent.state import AgentState
 from app.config import Settings, get_settings
 from app.core.logging import get_logger
-from app.core.claude import create_message
+from app.core.claude import DailyBudgetReached, create_message
 from app.core.tracing import trace_span
 from app.core.turn_insights import note_fallback, note_plan
 from app.models.planning import Plan, PlanStatus, PlanStep, Worker
@@ -378,6 +378,8 @@ class LlmPlanner:
             ) from exc
         except anthropic.APIError as exc:
             raise PlannerUnavailableError(f"LLM planner request failed: {type(exc).__name__}") from exc
+        except DailyBudgetReached as exc:
+            raise PlannerUnavailableError("Daily Claude budget reached.") from exc
 
         text_blocks = [block.text for block in response.content if block.type == "text"]
         if not text_blocks:

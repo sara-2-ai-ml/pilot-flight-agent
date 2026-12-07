@@ -14,7 +14,7 @@ import anthropic
 from pydantic import ValidationError
 
 from app.core import clock
-from app.core.claude import create_message
+from app.core.claude import DailyBudgetReached, create_message
 from app.core.europe_airports import (
     CITY_ALIASES,
     COUNTRY_ALIASES,
@@ -1323,6 +1323,8 @@ class LlmNluExtractor:
             ) from exc
         except anthropic.APIError as exc:
             raise NluUnavailableError(f"LLM NLU request failed: {type(exc).__name__}") from exc
+        except DailyBudgetReached as exc:
+            raise NluUnavailableError("Daily Claude budget reached.") from exc
 
         text_blocks = [block.text for block in response.content if block.type == "text"]
         if not text_blocks:

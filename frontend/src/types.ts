@@ -85,6 +85,8 @@ export type ThinkingStep = {
 
 export type Thinking = {
   mode: ThinkingMode;
+  /** Set when limited: "daily_budget" = today's Claude budget for the demo is used up. */
+  limited_reason?: "daily_budget";
   fallbacks: ("understanding" | "planning" | "phrasing")[];
   understood: {
     source: "claude" | "rules" | null;

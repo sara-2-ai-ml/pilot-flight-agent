@@ -227,6 +227,7 @@ Every HTTP request gets a `trace_id` (`X-Trace-Id` header).
 | Tracing | `app/core/tracing.py` | Spans: request, plan, worker, tool |
 | Metrics | `app/core/metrics.py` | Turn/session tool and LLM counters |
 | Claude calls | `app/core/claude.py` | One entry point for every Claude call: model choice, prompt caching, fallback when a model is unavailable, per-call token cost |
+| Daily spend | `app/core/spend.py` | Claude cost per UTC day in `llm_daily_spend`; enforces `DAILY_LLM_BUDGET_USD` across instances |
 | Turn insights | `app/core/turn_insights.py` | Per-turn record of Claude calls, fallbacks, and progress stages; feeds the `thinking` payload and `/chat/stream` |
 | Cost | `app/core/cost.py` | Token usage (debug payload when `DEBUG=true`) |
 | Logging | `app/core/logging.py` | Structured JSON logs with `trace_id` |
@@ -243,7 +244,11 @@ Every HTTP request gets a `trace_id` (`X-Trace-Id` header).
 
 Failed external calls map to user-safe messages; circuit-open failures surface as evaluator `FAIL`, not raw stack traces.
 
-If Claude can't be reached for understanding, planning, or wording, that step falls back to the built-in rules and the turn is marked `limited` (`thinking.mode`); search and booking keep working.
+If Claude can't be reached for understanding, planning, or wording, that step falls back to the built-in rules and the turn is marked `limited` (`thinking.mode`); search and booking keep working. The same happens when the daily Claude budget is used up; then `thinking.limited_reason` is `daily_budget`.
+
+## Deployment
+
+On Vercel the API is one Python Function (`app/main.py`, Fluid compute) and the website is a static Vite build; the website rewrites `/api/*` to the API project, so cookies stay first-party. PostgreSQL is Neon. Process-local controls (IP rate limits, login throttling, circuit breaker) are per function instance; the daily Claude budget is shared through PostgreSQL.
 
 ## API surface
 
@@ -302,7 +307,7 @@ app/
 └── models/              Pydantic domain models
 
 evals/                   Datasets, runners, metrics, reports
-tests/                   Pytest suite (796 tests)
+tests/                   Pytest suite (800 tests)
 docs/                    Architecture, ADRs, guardrails, threat model
 ```
 

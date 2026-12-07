@@ -6,7 +6,7 @@ ISO-8601 UTC strings, which sort correctly as text.
 
 from __future__ import annotations
 
-from sqlalchemy import Column, Index, MetaData, Table, Text, func, text
+from sqlalchemy import Column, Float, Index, Integer, MetaData, Table, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData()
@@ -91,5 +91,16 @@ user_preferences = Table(
     metadata,
     Column("user_id", Text, primary_key=True),
     Column("prefs", JSONB, nullable=False),  # {"origins": {"TIA": 3}, "searches": 4}
+    Column("updated_at", Text, nullable=False),
+)
+
+# -- Claude spend per day (daily cap for the public demo) ------------------------
+
+llm_daily_spend = Table(
+    "llm_daily_spend",
+    metadata,
+    Column("day", Text, primary_key=True),  # UTC date, "2026-12-07"
+    Column("cost_usd", Float, nullable=False),
+    Column("calls", Integer, nullable=False),
     Column("updated_at", Text, nullable=False),
 )

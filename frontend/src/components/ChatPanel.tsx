@@ -29,6 +29,8 @@ type ChatPanelProps = {
   showSeatAction: boolean;
   onOpenHistory?: () => void;
   limited?: boolean;
+  /** Limited because the demo's Claude budget for today is used up (not an outage). */
+  dailyBudgetUsed?: boolean;
   /** What Pilot is doing right now, while a reply is on its way. */
   stage?: AgentStage | null;
 };
@@ -66,6 +68,7 @@ export function ChatPanel({
   showSeatAction,
   onOpenHistory,
   limited = false,
+  dailyBudgetUsed = false,
   stage = null,
 }: ChatPanelProps) {
   const { tr } = useI18n();
@@ -107,7 +110,17 @@ export function ChatPanel({
                 <span
                   className="chat-brand-sub chat-brand-sub--limited"
                   role="status"
-                  title={tr("Claude couldn't be reached, so Pilot is using its built-in rules. Search and booking still work; replies may sound simpler.", "Claude nuk u arrit, ndaj Pilot po përdor rregullat e veta. Kërkimi dhe rezervimi funksionojnë; përgjigjet mund të duken më të thjeshta.")}
+                  title={
+                    dailyBudgetUsed
+                      ? tr(
+                          "Today's Claude budget for this demo is used up, so Pilot is using its built-in rules until tomorrow. Search and booking still work.",
+                          "Buxheti i sotëm i Claude për këtë demo u mbarua, ndaj Pilot po përdor rregullat e veta deri nesër. Kërkimi dhe rezervimi funksionojnë.",
+                        )
+                      : tr(
+                          "Claude couldn't be reached, so Pilot is using its built-in rules. Search and booking still work; replies may sound simpler.",
+                          "Claude nuk u arrit, ndaj Pilot po përdor rregullat e veta. Kërkimi dhe rezervimi funksionojnë; përgjigjet mund të duken më të thjeshta.",
+                        )
+                  }
                 >
                   <i aria-hidden="true" /> {tr("Limited mode · built-in rules", "Modalitet i kufizuar · rregulla të brendshme")}
                 </span>

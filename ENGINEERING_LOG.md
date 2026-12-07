@@ -7,7 +7,7 @@ Incremental build diary for **Pilot Flight Agent** — what was built at each st
 | Metric | Value |
 |--------|-------|
 | Phases complete | 0–16 ✅ |
-| Test suite | **796** pytest tests |
+| Test suite | **800** pytest tests |
 | Eval cases | 22 across 5 datasets + 14-case regression gate |
 | Default mode | Mock planner + mock flights (no API keys) |
 | API surface | Health, auth, chat (+ SSE stream), approvals, conversations, trips, preferences, and mock checkout |
@@ -647,7 +647,7 @@ Manual sign-off scenarios aligned with the original project roadmap. Run with de
 | **D10** | Search form with the SQ switch on | Whole website and answers in Albanian | UI; request carries `reply_language: "sq"` |
 | **D11** | Watch a reply arrive | Live stages, then the guarded reply | `curl -N` on `/chat/stream` shows `status` events, then `done` |
 
-Automated coverage: **796** pytest tests · **22** eval cases · **14** regression gate cases.
+Automated coverage: **800** pytest tests · **22** eval cases · **14** regression gate cases.
 
 ```bash
 pytest -q
@@ -744,6 +744,13 @@ The project was built **incrementally** — one verifiable step at a time — fr
 - SQ | EN switch for the whole website (`frontend/src/i18n.tsx`), remembered per browser; Albanian dates spelled out in code
 - `ChatRequest.reply_language` — messages written by the website are answered in the chosen language; typed messages keep their own
 
-### 16.7 — Verification ✅
-- **796/796 tests passed** on 2026-12-07; 22 eval cases and the 14-case regression gate pass
+### 16.7 — Public demo on Vercel ✅
+- Daily Claude budget (`DAILY_LLM_BUDGET_USD`): every call's estimated cost is added to `llm_daily_spend` (migration `0003_llm_daily_spend`), shared by all instances; once the cap is reached, calls are skipped, the built-in rules answer, and the UI says the demo budget is used up until tomorrow (`thinking.limited_reason = "daily_budget"`)
+- Login throttling keys on the forwarded client IP, so a proxy address can't lock out every visitor at once
+- Tests read `TEST_DATABASE_URL` from `.env` as the README says
+- Two Vercel projects (API at the repo root, website in `frontend/`) with `/api/*` rewritten to the API; Neon PostgreSQL
+- Tests: `tests/test_spend_cap.py`
+
+### 16.8 — Verification ✅
+- **800/800 tests passed** on 2026-12-07; 22 eval cases and the 14-case regression gate pass
 - Vite/TypeScript production build passed; screens checked in English and Albanian, desktop and mobile

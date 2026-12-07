@@ -42,6 +42,7 @@ class TurnInsights:
     fallbacks: list[Component] = field(default_factory=list)
     calls: list[ClaudeCall] = field(default_factory=list)  # every Claude call this turn, in order
     progress: Callable[[str], None] | None = None  # live status for streaming ("understanding", …)
+    budget_reached: bool = False  # the daily Claude budget was used up this turn
 
     @property
     def cost_usd(self) -> float:
@@ -102,6 +103,13 @@ def note_claude_call(call: ClaudeCall) -> None:
     insights = _current.get()
     if insights is not None:
         insights.calls.append(call)
+
+
+def note_budget_reached() -> None:
+    """Record that the daily Claude budget stopped a call this turn."""
+    insights = _current.get()
+    if insights is not None:
+        insights.budget_reached = True
 
 
 def note_progress(stage: str) -> None:

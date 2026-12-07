@@ -9,7 +9,7 @@ import anthropic
 
 from app.agent.state import AgentState
 from app.config import Settings, get_settings
-from app.core.claude import create_message
+from app.core.claude import DailyBudgetReached, create_message
 from app.core.europe_airports import COUNTRY_SQ, city_name, main_cities
 from app.core.tracing import trace_span
 from app.core.turn_insights import note_fallback
@@ -332,7 +332,7 @@ class LlmConversationalPromptGenerator:
                 max_tokens=400,
                 fast=True,
             )
-        except (anthropic.APITimeoutError, TimeoutError, anthropic.APIError):
+        except (anthropic.APITimeoutError, TimeoutError, anthropic.APIError, DailyBudgetReached):
             note_fallback("phrasing")
             return self._fallback.generate(
                 state,
